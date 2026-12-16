@@ -1,4 +1,4 @@
-import { ML_URL } from "../config/api";
+import { PREDICT_URL } from "../config/api";
 // import React, { useState } from "react";
 
 // function SymptomChecker() {
@@ -46,7 +46,7 @@ import { ML_URL } from "../config/api";
 //       const data = await response.json();
 
 //       if (data.error) {
-//         setResult([{ disease: "Error", confidence: data.error }]);
+//         setResult([{ disease: "Error", confidence: data.error || `Request failed (${response.status})` }]);
 //         setLoading(false);
 //         return;
 //       }
@@ -261,8 +261,7 @@ function SymptomChecker() {
     setResult([]);
 
     try {
-      const BACKEND_URL = ML_URL;
-      const response = await fetch(`${BACKEND_URL}/predict`, {
+      const response = await fetch(PREDICT_URL, {
         method: "POST",
         headers: {
           "Content-Type": "application/json"
@@ -270,9 +269,9 @@ function SymptomChecker() {
         body: JSON.stringify(symptoms)
       });
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
 
-      if (data.error) {
+      if (!response.ok || data.error) {
         setResult([{ disease: "Error", confidence: data.error }]);
         setLoading(false);
         return;

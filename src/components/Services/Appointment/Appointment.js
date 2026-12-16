@@ -1227,6 +1227,8 @@ const Appointment = () => {
   const [email, setEmail] = useState("");
   const [problem, setProblem] = useState("");
   const [date, setDate] = useState(new Date());
+  const [booking, setBooking] = useState(false);
+  const [hospitalsLoading, setHospitalsLoading] = useState(false);
 
   // ✅ Hospital Name Fix
   const getHospitalName = (h) => {
@@ -1280,6 +1282,7 @@ const Appointment = () => {
     setCity(cityName);
     setHospital("");
     setHospitals([]);
+    setHospitalsLoading(true);
 
     try {
       let finalLat = lat;
@@ -1313,6 +1316,8 @@ const Appointment = () => {
       setHospitals(data.elements || []);
     } catch (err) {
       swal("Error fetching hospitals ❌");
+    } finally {
+      setHospitalsLoading(false);
     }
   };
 
@@ -1323,9 +1328,10 @@ const Appointment = () => {
       return;
     }
 
+    setBooking(true);
     try {
       const BACKEND_URL = API_URL;
-      
+
       const response = await fetch(`${BACKEND_URL}/api/appointments`, {
         method: "POST",
         headers: {
@@ -1342,7 +1348,7 @@ const Appointment = () => {
         })
       });
 
-      const resData = await response.json();
+      const resData = await response.json().catch(() => ({}));
 
       if (!response.ok) {
         throw new Error(resData.error || "Failed to save booking");
@@ -1354,7 +1360,9 @@ const Appointment = () => {
       );
     } catch (error) {
       console.error("MongoDB Save Error:", error);
-      swal("Failed to save appointment to Database ❌");
+      swal(error.message || "Failed to save appointment ❌");
+    } finally {
+      setBooking(false);
     }
   };
 
@@ -1383,6 +1391,10 @@ const Appointment = () => {
             <TextField {...params} label="Search City" fullWidth />
           )}
         />
+
+        {hospitalsLoading && (
+          <Typography sx={{ mt: 2 }}>Loading hospitals...</Typography>
+        )}
 
         {/* 🏥 HOSPITAL */}
         {hospitals.length > 0 && (
@@ -1461,11 +1473,12 @@ const Appointment = () => {
 
             <Button
               onClick={handleBooking}
+              disabled={booking}
               fullWidth
               variant="contained"
               sx={{ mt: 3 }}
             >
-              Confirm Appointment
+              {booking ? "Booking..." : "Confirm Appointment"}
             </Button>
           </>
         )}

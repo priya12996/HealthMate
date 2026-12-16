@@ -2,8 +2,14 @@ import React, { useEffect, useState } from "react";
 import { API_URL } from "../config/api";
 
 // Shows a clear banner when the backend is in demo mode (no MongoDB —
-// appointments live in memory and reset), or unreachable. Also carries the
-// not-medical-advice disclaimer. Follows the NavBar EN/हिंदी toggle.
+// appointments live in memory and reset), or genuinely unreachable. Also
+// carries the not-medical-advice disclaimer. Follows the NavBar EN/हिंदी
+// toggle.
+//
+// "Backend not reachable" is shown ONLY after the health check actually
+// fails (non-200, non-JSON, or network error) on a retry too — a single
+// cold-start hiccup must not flash a scary banner. While checking, and when
+// the backend is live with a database, nothing is rendered.
 const TEXT = {
   en: {
     demo: "🧪 Demo mode: no database connected — appointments are stored in memory only and reset on restart. Symptom checker is an educational demo model.",
@@ -17,8 +23,25 @@ const TEXT = {
   },
 };
 
+async function fetchHealth() {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
+  try {
+    const r = await fetch(`${API_URL}/api/health`, {
+      signal: controller.signal,
+      headers: { Accept: "application/json" },
+    });
+    if (!r.ok) throw new Error(`health HTTP ${r.status}`);
+    const data = await r.json(); // throws if SPA HTML came back instead
+    if (!data || data.status !== "ok") throw new Error("unexpected health payload");
+    return data;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export default function DemoBanner() {
-  const [state, setState] = useState(null); // null | "demo" | "offline" | "live"
+  const [state, setState] = useState(null); // null=checking | "demo" | "offline" | "live"
   const [lang, setLang] = useState(
     () => localStorage.getItem("healthmate-lang") || "en"
   );
@@ -31,14 +54,21 @@ export default function DemoBanner() {
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`${API_URL}/api/health`)
-      .then((r) => r.json())
-      .then((data) => {
-        if (!cancelled) setState(data.demoMode ? "demo" : "live");
-      })
-      .catch(() => {
-        if (!cancelled) setState("offline");
-      });
+    (async () => {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          const data = await fetchHealth();
+          if (!cancelled) setState(data.demoMode ? "demo" : "live");
+          return;
+        } catch (_) {
+          if (attempt === 0) {
+            // One retry after a short pause (serverless cold start).
+            await new Promise((resolve) => setTimeout(resolve, 2000));
+          }
+        }
+      }
+      if (!cancelled) setState("offline");
+    })();
     return () => {
       cancelled = true;
     };

@@ -32,9 +32,12 @@ const DISCLAIMER =
 const app = express();
 
 // ---------------------------------------------------------------- CORS
+// Same-origin calls (the production default: frontend + /api/* on one
+// Vercel origin) need no CORS at all. Cross-origin access is limited to
+// local dev, this project's own Vercel domains, and CORS_ORIGINS env.
 const extraOrigins = (process.env.CORS_ORIGINS || "")
   .split(",")
-  .map((s) => s.trim())
+  .map((s) => s.trim().replace(/\/+$/, ""))
   .filter(Boolean);
 app.use(
   cors({
@@ -42,13 +45,58 @@ app.use(
       if (!origin) return callback(null, true); // curl / same-origin
       const allowed =
         /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin) ||
-        /^https:\/\/[a-z0-9-]+\.vercel\.app$/.test(origin) ||
+        /^https:\/\/health-mate[a-z0-9-]*\.vercel\.app$/.test(origin) ||
         extraOrigins.includes(origin);
       return callback(null, allowed); // disallowed origins simply get no CORS headers
     },
+    methods: ["GET", "POST", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type"],
   })
 );
 app.use(express.json({ limit: "256kb" }));
+app.use((req, res, next) => {
+  res.set("X-Content-Type-Options", "nosniff");
+  if (req.path.startsWith("/api/")) res.set("Cache-Control", "no-store");
+  next();
+});
+
+// ------------------------------------------------------------ rate limit
+// Simple in-memory limiter for POST endpoints. On Vercel this is per
+// serverless instance (best-effort abuse protection, not a hard quota);
+// it resets on cold start, which is fine for a demo API.
+const rateBuckets = new Map(); // key -> { count, resetAt }
+function rateLimit(limitPerMinute) {
+  return (req, res, next) => {
+    const now = Date.now();
+    const key = `${req.ip || req.socket?.remoteAddress || "unknown"}:${req.path}`;
+    let bucket = rateBuckets.get(key);
+    if (!bucket || now >= bucket.resetAt) {
+      bucket = { count: 0, resetAt: now + 60000 };
+      rateBuckets.set(key, bucket);
+    }
+    bucket.count += 1;
+    if (rateBuckets.size > 5000) {
+      for (const [k, v] of rateBuckets) if (now >= v.resetAt) rateBuckets.delete(k);
+    }
+    if (bucket.count > limitPerMinute) {
+      res.set("Retry-After", String(Math.ceil((bucket.resetAt - now) / 1000)));
+      return res.status(429).json({ error: "Too many requests — please wait a minute and try again" });
+    }
+    return next();
+  };
+}
+
+// ------------------------------------------------------------- validation
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+function cleanString(value, maxLen) {
+  if (typeof value !== "string") return null;
+  const v = value.trim();
+  if (!v || v.length > maxLen) return null;
+  return v;
+}
+function isPlainObject(v) {
+  return v !== null && typeof v === "object" && !Array.isArray(v);
+}
 
 // ---------------------------------------------------------------- storage
 const demoAppointments = [
@@ -116,30 +164,64 @@ function healthPayload() {
     demoMode: isDemo(),
     database: isDemo() ? "in-memory-demo (set MONGODB_URI for Atlas)" : "mongodb",
     ml: MODEL_INFO.model,
+    endpoints: [
+      "GET /api/health",
+      "POST /api/predict",
+      "GET /api/symptoms",
+      "POST /api/appointments",
+      "GET /api/appointments?email=",
+      "DELETE /api/appointments/:id",
+      "GET /api/hospitals?lat=&lng=",
+      "POST /api/chat",
+      "POST /api/medicine-info",
+    ],
+    timestamp: new Date().toISOString(),
     disclaimer: DISCLAIMER,
   };
 }
 app.get(["/", "/health", "/api/health"], async (req, res) => {
-  await connectMongo();
+  // Never let a slow Mongo connect stall the health check / banner.
+  await Promise.race([
+    connectMongo(),
+    new Promise((resolve) => setTimeout(resolve, 1500)),
+  ]);
   res.json(healthPayload());
 });
 
 // ---------------------------------------------------------------- appointments
-app.post("/api/appointments", async (req, res) => {
-  const { city, hospital, department, name, email, problem, date } = req.body || {};
-  if (!city || !hospital || !department || !name || !email || !date) {
-    return res.status(400).json({ error: "All fields are required" });
+app.post("/api/appointments", rateLimit(20), async (req, res) => {
+  if (!isPlainObject(req.body)) {
+    return res.status(400).json({ error: "JSON body is required" });
   }
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email))) {
+  const city = cleanString(req.body.city, 120);
+  const hospital = cleanString(req.body.hospital, 200);
+  const department = cleanString(req.body.department, 120);
+  const name = cleanString(req.body.name, 120);
+  const emailRaw = cleanString(req.body.email, 254);
+  const email = emailRaw ? emailRaw.toLowerCase() : null;
+  const problem =
+    req.body.problem === undefined || req.body.problem === ""
+      ? ""
+      : cleanString(req.body.problem, 1000);
+  const date = req.body.date;
+  if (!city || !hospital || !department || !name || !email || !date || problem === null) {
+    return res.status(400).json({
+      error: "city, hospital, department, name, email and date are required (problem max 1000 chars)",
+    });
+  }
+  if (!EMAIL_RE.test(email)) {
     return res.status(400).json({ error: "Valid email is required" });
   }
   const when = new Date(date);
   if (Number.isNaN(when.getTime())) {
     return res.status(400).json({ error: "Valid date is required" });
   }
+  if (when.getTime() > Date.now() + 366 * 86400000) {
+    return res.status(400).json({ error: "Appointment date is too far in the future" });
+  }
   const record = {
     city, hospital, department, name, email,
-    problem: problem || "", date: when,
+    problem, date: when,
   };
   if (await connectMongo()) {
     try {
@@ -173,14 +255,19 @@ app.post("/api/appointments", async (req, res) => {
 // "My bookings": email filter is required so the full list is never dumped.
 app.get("/api/appointments", async (req, res) => {
   const email = String(req.query.email || "").trim().toLowerCase();
-  if (!email) {
-    return res.status(400).json({ error: "Query ?email= is required" });
+  if (!email || email.length > 254 || !EMAIL_RE.test(email)) {
+    return res.status(400).json({ error: "Valid query ?email= is required" });
   }
   if (await connectMongo()) {
-    const rows = await Appointment.find({ email: new RegExp(`^${email.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i") })
-      .sort({ date: 1 })
-      .lean();
-    return res.json({ appointments: rows, demoMode: false });
+    try {
+      const rows = await Appointment.find({ email: new RegExp(`^${email.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i") })
+        .sort({ date: 1 })
+        .lean();
+      return res.json({ appointments: rows, demoMode: false });
+    } catch (err) {
+      console.error("Appointment list error:", err.message);
+      return res.status(500).json({ error: "Failed to load appointments" });
+    }
   }
   return res.json({
     appointments: demoAppointments.filter(
@@ -191,6 +278,9 @@ app.get("/api/appointments", async (req, res) => {
 });
 
 app.delete("/api/appointments/:id", async (req, res) => {
+  if (!/^[A-Za-z0-9-]{1,64}$/.test(req.params.id)) {
+    return res.status(400).json({ error: "Invalid appointment id" });
+  }
   if (await connectMongo()) {
     try {
       const gone = await Appointment.findByIdAndDelete(req.params.id);
@@ -267,8 +357,24 @@ app.get("/api/hospitals", async (req, res) => {
 // Same contract as the old Flask POST /predict. Both paths are served so a
 // separately-hosted ML service (REACT_APP_ML_URL) remains an option.
 function handlePredict(req, res) {
-  const body = req.body || {};
-  const selected = SYMPTOMS.filter((s) => Number(body[s]));
+  if (!isPlainObject(req.body)) {
+    return res.status(400).json({ error: "JSON body with symptom flags is required" });
+  }
+  const body = req.body;
+  const unknown = Object.keys(body).filter((k) => !SYMPTOMS.includes(k));
+  if (unknown.length) {
+    return res.status(400).json({
+      error: `Unknown symptom(s): ${unknown.slice(0, 5).join(", ")}`,
+      symptoms: SYMPTOMS,
+    });
+  }
+  for (const key of Object.keys(body)) {
+    const v = body[key];
+    if (!(v === 0 || v === 1 || v === true || v === false)) {
+      return res.status(400).json({ error: `Symptom "${key}" must be 0 or 1` });
+    }
+  }
+  const selected = SYMPTOMS.filter((sym) => Number(body[sym]));
   if (selected.length === 0) {
     return res.status(400).json({ error: "Select at least one symptom" });
   }
@@ -279,7 +385,7 @@ function handlePredict(req, res) {
     disclaimer: DISCLAIMER,
   });
 }
-app.post(["/predict", "/api/predict"], handlePredict);
+app.post(["/predict", "/api/predict"], rateLimit(60), handlePredict);
 app.get("/api/symptoms", (req, res) => res.json({ ...MODEL_INFO, disclaimer: DISCLAIMER }));
 
 // ---------------------------------------------------------------- chatbot
@@ -297,8 +403,14 @@ const CHAT_RULES = [
   [/thank|shukriya|धन्यवाद/, "🙏 Welcome! Sehat ka dhyan rakho."],
 ];
 function handleChat(req, res) {
-  const msg = String((req.body || {}).message || "").toLowerCase().trim();
-  if (!msg) return res.json({ reply: "⚠️ Kuch likho bhi 😅" });
+  if (!isPlainObject(req.body) || typeof req.body.message !== "string") {
+    return res.status(400).json({ error: "Field \"message\" (string) is required", reply: "⚠️ Kuch likho bhi 😅" });
+  }
+  if (req.body.message.length > 1000) {
+    return res.status(400).json({ error: "Message too long (max 1000 chars)" });
+  }
+  const msg = req.body.message.toLowerCase().trim();
+  if (!msg) return res.status(400).json({ error: "Message is empty", reply: "⚠️ Kuch likho bhi 😅" });
   for (const [pattern, reply] of CHAT_RULES) {
     if (pattern.test(msg)) return res.json({ reply });
   }
@@ -306,7 +418,7 @@ function handleChat(req, res) {
     reply: "⚠️ Thoda clear pucho 😅 — diet, hospital, appointment, fever, BMI ya medicine ke baare me puch sakte ho.",
   });
 }
-app.post(["/chat", "/api/chat"], handleChat);
+app.post(["/chat", "/api/chat"], rateLimit(60), handleChat);
 
 // ---------------------------------------------------------------- medicine info
 const MEDICINES = {
@@ -342,7 +454,13 @@ const MEDICINE_INFO = {
   iron: "💊 Iron\n👉 Use: Khoon badhane ke liye\n👉 Dose: 1 tablet daily\n⚠️ Empty stomach best (doctor advice preferred)",
 };
 function handleMedicineInfo(req, res) {
-  const text = String((req.body || {}).text || "")
+  if (!isPlainObject(req.body) || typeof req.body.text !== "string") {
+    return res.status(400).json({ error: "Field \"text\" (string) is required" });
+  }
+  if (req.body.text.length > 10000) {
+    return res.status(400).json({ error: "Text too long (max 10000 chars)" });
+  }
+  const text = req.body.text
     .toLowerCase()
     .replace(/[^a-z0-9 ]/g, " ")
     .replace(/\s+/g, " ")
@@ -374,14 +492,24 @@ function handleMedicineInfo(req, res) {
     disclaimer: DISCLAIMER,
   });
 }
-app.post(["/medicine-info", "/api/medicine-info"], handleMedicineInfo);
+app.post(["/medicine-info", "/api/medicine-info"], rateLimit(60), handleMedicineInfo);
 
 // ---------------------------------------------------------------- errors
-app.use((req, res) => res.status(404).json({ error: "Not found" }));
+app.use((req, res) =>
+  res.status(404).json({ error: "Not found", path: req.path })
+);
 // eslint-disable-next-line no-unused-vars
 app.use((err, req, res, next) => {
-  console.error(err.message);
-  res.status(500).json({ error: "Server error" });
+  // Malformed / oversized JSON bodies get a clean JSON 4xx, not a 500
+  // (and never Express's default HTML error page).
+  if (err && (err.type === "entity.parse.failed" || err instanceof SyntaxError)) {
+    return res.status(400).json({ error: "Invalid JSON body" });
+  }
+  if (err && err.type === "entity.too.large") {
+    return res.status(413).json({ error: "Request body too large (max 256kb)" });
+  }
+  console.error(err && err.message);
+  return res.status(500).json({ error: "Server error" });
 });
 
 module.exports = app;

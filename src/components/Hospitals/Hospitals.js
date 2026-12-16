@@ -267,6 +267,7 @@ function Hospitals() {
   const [hospitals, setHospitals] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [source, setSource] = useState("");
 
   function getDistance(lat1, lon1, lat2, lon2) {
     const R = 6371;
@@ -314,6 +315,7 @@ function Hospitals() {
 
           const data = await res.json();
 
+          setSource(data.source || "");
           const hospitalsData = data.elements || [];
 
           const withDistance = hospitalsData.map((h) => ({
@@ -344,6 +346,9 @@ function Hospitals() {
 
       {loading && <p>Loading hospitals...</p>}
       {error && <p style={{ color: "red" }}>{error}</p>}
+      {source === "demo-fallback" && (
+        <p style={{ color: "#664d03" }}>🧪 Demo hospital data (live OpenStreetMap lookup unavailable right now).</p>
+      )}
 
       {/* 🌟 Nearest Hospital */}
       {hospitals.length > 0 && (

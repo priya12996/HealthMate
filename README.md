@@ -66,10 +66,10 @@ diagnostic tool. Growing the dataset is the real improvement path.
 
 Defined centrally in `src/config/api.js`:
 
-- `REACT_APP_API_URL` — appointments/hospitals/chat/medicine.
-- `REACT_APP_ML_URL` — symptom prediction; defaults to `REACT_APP_API_URL` (set only if ML is ever hosted separately).
-- Unset in production → same-origin `/api/*` (Vercel function). Unset in local dev → `http://localhost:5000`.
-- Legacy `REACT_APP_BACKEND_URL` is still honoured as a fallback.
+- **Production default: same-origin `/api/*`** (empty base = relative URLs; the Express backend runs as a Vercel function on the same origin). Symptom prediction calls `POST /api/predict` on that backend.
+- ⚠️ A stale `REACT_APP_API_URL` / `REACT_APP_BACKEND_URL` left in the Vercel env once pointed the live site at an old Render backend (no `/api/health`) and caused a false "Backend not reachable" banner, even though same-origin `/api/health` was healthy. Production therefore **ignores** those vars unless `REACT_APP_USE_EXTERNAL_API=true` is also set. Delete stale vars from Vercel anyway.
+- External backend on purpose: set `REACT_APP_USE_EXTERNAL_API=true` + `REACT_APP_API_URL=https://…` (and `REACT_APP_ML_URL` only if ML is hosted separately; a separate ML service is called at its legacy `POST /predict`).
+- Local dev unset → `http://localhost:5000`.
 
 ## Run locally
 
@@ -93,14 +93,16 @@ Vercel domain under Firebase Console → Authentication → Authorized domains).
 1. **Vercel:** Import this repo (root directory = repo root). Build command `npm run build`, output `build` — already in `vercel.json`, together with the `/api/*` function rewrite and SPA fallback. No env vars needed for demo mode.
 2. **Firebase:** add the Vercel domain to Authorized domains, or login will fail in production.
 3. **Persistence (optional):** create a free MongoDB Atlas cluster, allow network access, and set `MONGODB_URI` in Vercel → Settings → Environment Variables. Redeploy; the demo banner disappears and appointments persist.
-4. **Backend on Render instead (optional):** `render.yaml` is included (root `server/`, health check `/api/health`). Then set `REACT_APP_API_URL` in Vercel to the Render URL and redeploy the frontend.
+4. **Backend on Render instead (optional):** `render.yaml` is included (root `server/`, health check `/api/health`). Then set `REACT_APP_USE_EXTERNAL_API=true` **and** `REACT_APP_API_URL` (Render URL) in Vercel and redeploy the frontend.
 
 ## Environment variables
 
 See [`.env.example`](.env.example) — `REACT_APP_API_URL`, `REACT_APP_ML_URL`
 (frontend, build-time) and `MONGODB_URI`, `CORS_ORIGINS`, `PORT` (backend).
-CORS always allows `localhost` and `*.vercel.app`; add custom domains via
-`CORS_ORIGINS`. Never commit real secrets.
+Same-origin calls need no CORS. Cross-origin CORS allows `localhost`, this
+project's `health-mate*.vercel.app` domains, and `CORS_ORIGINS`. The API also
+validates request bodies (400 JSON errors), rate-limits POST endpoints
+(429 JSON), and `GET /api/health` reports `demoMode`. Never commit secrets.
 
 ## Demo mode
 
