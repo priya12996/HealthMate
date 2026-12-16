@@ -10,7 +10,7 @@ medicine-photo OCR.
 > general information only. **Nothing here is medical advice or diagnosis.**
 > Please consult a qualified doctor for any health concern.
 
-**Live demo:** _pending Vercel deploy_ (see [Deploy](#deploy-vercel--optional-atlasrender))
+**Live demo:** 🟢 [health-mate-roan.vercel.app](https://health-mate-roan.vercel.app)
 
 ## Features
 
