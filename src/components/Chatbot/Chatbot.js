@@ -1,10 +1,11 @@
+import { API_URL } from "../../config/api";
 
 
 import Tesseract from "tesseract.js";
 import React, { useState, useRef, useEffect } from "react";
 import axios from "axios";
 
-const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || "http://localhost:5000";
+const BACKEND_URL = API_URL;
 
 
 function Chatbot() {
@@ -33,7 +34,7 @@ function Chatbot() {
     setLoading(true);
 
     try {
-      const res = await axios.post(`${BACKEND_URL}/chat`, {
+      const res = await axios.post(`${BACKEND_URL}/api/chat`, {
         message: userMsg,
       });
 
@@ -86,7 +87,7 @@ function Chatbot() {
       alert("Detected Text: " + text); // ✅ FIXED
 
       // 👉 Backend call
-      const res = await axios.post(`${BACKEND_URL}/medicine-info`, {
+      const res = await axios.post(`${BACKEND_URL}/api/medicine-info`, {
         text: text,
       });
 

@@ -1,3 +1,4 @@
+import { API_URL } from "../../../config/api";
 // // // import {
 // // //   Box,
 // // //   Button,
@@ -1299,7 +1300,7 @@ const Appointment = () => {
         finalLng = geoData[0].lon;
       }
 
-      const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || "http://localhost:5000";
+      const BACKEND_URL = API_URL;
       const res = await fetch(
         `${BACKEND_URL}/api/hospitals?lat=${finalLat}&lng=${finalLng}`
       );
@@ -1323,7 +1324,7 @@ const Appointment = () => {
     }
 
     try {
-      const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || "http://localhost:5000";
+      const BACKEND_URL = API_URL;
       
       const response = await fetch(`${BACKEND_URL}/api/appointments`, {
         method: "POST",

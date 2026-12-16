@@ -1,1 +1,134 @@
+# HealthMate 🏥
 
+A health-care web app for finding doctors/hospitals, booking appointments,
+checking symptoms, planning diet, and tracking everyday health (BMI, water,
+period, mood, quiz, challenges) — with a Hinglish health chatbot and
+medicine-photo OCR.
+
+> ⚠️ **Disclaimer:** HealthMate is an educational/student project. The
+> symptom checker is a small demo model and the medicine/chatbot replies are
+> general information only. **Nothing here is medical advice or diagnosis.**
+> Please consult a qualified doctor for any health concern.
+
+**Live demo:** _pending Vercel deploy_ (see [Deploy](#deploy-vercel--optional-atlasrender))
+
+## Features
+
+- **Doctors & services** — browse doctors/services (sample JSON data), protected routes via Firebase Auth (email + Google).
+- **Appointment booking** — city search (OpenStreetMap Nominatim), real nearby hospitals for that city, booking saved via the backend API; "my bookings" lookup + cancel by email.
+- **Nearby hospitals** — geolocation → real hospitals from OpenStreetMap Overpass, sorted by distance, with Maps/booking links.
+- **Symptom checker** — pick from 8 symptoms, get top-3 possible conditions with confidence + general advice (demo ML model, see below).
+- **Health chatbot (Hinglish)** — rule-based replies for diet, fever, hospitals, appointments, BMI, water… plus **medicine scan**: upload a medicine photo, OCR (tesseract.js, in-browser) reads the name, backend returns general info.
+- **Trackers & extras** — BMI calculator, water tracker, period tracker, mood selector, diet plan/suggestions, health quiz, gamification/leaderboard.
+- **English / हिंदी toggle** — nav labels + demo banner switch language (persisted in `localStorage`).
+- **Demo mode** — with no database configured the whole app still works: appointments are kept in memory, seeded with clearly-labelled demo data, and a banner says so. No fake persistence is claimed.
+
+## Architecture — one backend
+
+HealthMate originally had **three overlapping backends** and a single
+`REACT_APP_BACKEND_URL` that was supposed to serve both Express and Flask on
+port 5000 (impossible). They are now consolidated into **one Express app**:
+
+| Former piece | Now |
+|---|---|
+| `server/server.js` — Express + Mongoose (appointments, hospitals, chat, medicine-info) | Cleaned up into `server/app.js` (the one backend) + `server/server.js` (local/Render entry) |
+| `server/app.py` — Flask ML (`POST /predict`, RandomForest + LogisticRegression on `server/dataset.csv`) | Ported to JS: Bernoulli Naive Bayes in `server/symptomModel.js`, trained on the same 30-row dataset, same request/response contract. `app.py` is now a retirement stub. |
+| `functions/` + `myfunction/` — dead Firebase experiments | Retired (pointer stubs). Hospitals come from OpenStreetMap Overpass, no API key needed. |
+
+The same `server/app.js` runs in both places:
+
+- **Vercel:** `api/index.js` re-exports it as a serverless function; `vercel.json` rewrites `/api/*` to it and everything else to the SPA.
+- **Local / Render:** `node server/server.js` (or `npm run server`).
+
+### API
+
+| Endpoint | What it does |
+|---|---|
+| `GET /api/health` | Status, demo-mode flag, database + ML info |
+| `POST /api/appointments` | Book an appointment (MongoDB if configured, else in-memory demo) |
+| `GET /api/appointments?email=…` | My bookings for an email |
+| `DELETE /api/appointments/:id` | Cancel a booking |
+| `GET /api/hospitals?lat=…&lng=…&radius=…` | Real nearby hospitals (OSM Overpass, mirror fallback, labelled demo fallback if Overpass is down/rate-limited) |
+| `POST /api/predict` (legacy `POST /predict`) | `{fever:1,cough:1,…}` → top-3 `{disease, confidence}` + disclaimer |
+| `GET /api/symptoms` | Model info: symptoms, conditions, dataset size |
+| `POST /api/chat` (legacy `POST /chat`) | Hinglish rule-based chatbot reply |
+| `POST /api/medicine-info` (legacy `POST /medicine-info`) | OCR text → detected medicine + general info |
+
+### Symptom model, honestly
+
+`server/dataset.csv` has **30 rows, 8 binary symptoms, 10 conditions**. A
+RandomForest on 30 rows is not meaningfully "smarter" than Naive Bayes, so
+the JS port (Bernoulli Naive Bayes, Laplace smoothing) is a faithful,
+deployable replacement — but it is still a **toy demo model**, not a
+diagnostic tool. Growing the dataset is the real improvement path.
+
+### Frontend API URLs
+
+Defined centrally in `src/config/api.js`:
+
+- `REACT_APP_API_URL` — appointments/hospitals/chat/medicine.
+- `REACT_APP_ML_URL` — symptom prediction; defaults to `REACT_APP_API_URL` (set only if ML is ever hosted separately).
+- Unset in production → same-origin `/api/*` (Vercel function). Unset in local dev → `http://localhost:5000`.
+- Legacy `REACT_APP_BACKEND_URL` is still honoured as a fallback.
+
+## Run locally
+
+```bash
+# terminal 1 — backend (demo mode, no DB needed)
+npm run server            # http://localhost:5000  (uses root node_modules)
+# or: cd server && npm install && npm start
+
+# terminal 2 — frontend
+npm install
+npm start                 # http://localhost:3000
+```
+
+For real persistence, copy `.env.example` to `.env` and set `MONGODB_URI`
+(e.g. a free MongoDB Atlas cluster). Firebase Auth config lives in
+`src/components/Login/Firebase/Firebase.config.js` (web config; add your
+Vercel domain under Firebase Console → Authentication → Authorized domains).
+
+## Deploy (Vercel + optional Atlas/Render)
+
+1. **Vercel:** Import this repo (root directory = repo root). Build command `npm run build`, output `build` — already in `vercel.json`, together with the `/api/*` function rewrite and SPA fallback. No env vars needed for demo mode.
+2. **Firebase:** add the Vercel domain to Authorized domains, or login will fail in production.
+3. **Persistence (optional):** create a free MongoDB Atlas cluster, allow network access, and set `MONGODB_URI` in Vercel → Settings → Environment Variables. Redeploy; the demo banner disappears and appointments persist.
+4. **Backend on Render instead (optional):** `render.yaml` is included (root `server/`, health check `/api/health`). Then set `REACT_APP_API_URL` in Vercel to the Render URL and redeploy the frontend.
+
+## Environment variables
+
+See [`.env.example`](.env.example) — `REACT_APP_API_URL`, `REACT_APP_ML_URL`
+(frontend, build-time) and `MONGODB_URI`, `CORS_ORIGINS`, `PORT` (backend).
+CORS always allows `localhost` and `*.vercel.app`; add custom domains via
+`CORS_ORIGINS`. Never commit real secrets.
+
+## Demo mode
+
+When `MONGODB_URI` is unset or MongoDB is unreachable, the API falls back to
+in-memory storage seeded with one labelled demo appointment, `GET /api/health`
+reports `demoMode: true`, and the UI shows a demo banner (EN/हिंदी). Data
+resets on restart / serverless cold start — by design, and labelled as such.
+
+## Known junk files (cleanup pending)
+
+The repo root still contains large accidental uploads from before this
+cleanup: `archive.zip` (~34 MB), `big.txt` / `bigfiles.txt` (~13.8 MB each),
+`allfiles.txt`, and stray `download*.jpeg` images. They are excluded from
+deploys via `.vercelignore` and from future commits via `.gitignore`, but
+removing them from git history needs a deliberate history rewrite
+(`git filter-repo`) by the repo owner — not done here, to avoid breaking
+clones. Doctor/service listings are sample/fake JSON (`public/fakedata/`),
+labelled as such in the UI data.
+
+## Tech stack
+
+React 17 (Create React App) · MUI 5 · React Router 6 · Firebase Auth ·
+Express · Mongoose/MongoDB Atlas (optional) · OpenStreetMap
+Nominatim + Overpass · tesseract.js OCR · Vercel (frontend + serverless API)
+
+## Hindi i18n note
+
+`react-i18next` is in `package.json` but i18next core was never wired up.
+Rather than risk the build with a half-setup, the nav + demo banner use a
+small built-in EN/हिंदी toggle (`localStorage` + custom event). Full-page
+translation via react-i18next is a future step.

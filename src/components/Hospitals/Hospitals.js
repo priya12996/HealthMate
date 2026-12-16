@@ -1,3 +1,4 @@
+import { API_URL } from "../../config/api";
 // // import React, { useEffect, useState } from "react";
 
 // // function Hospitals() {
@@ -304,7 +305,7 @@ function Hospitals() {
           const lat = position.coords.latitude;
           const lng = position.coords.longitude;
 
-          const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || "http://localhost:5000";
+          const BACKEND_URL = API_URL;
           const res = await fetch(
             `${BACKEND_URL}/api/hospitals?lat=${lat}&lng=${lng}`
           );

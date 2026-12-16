@@ -1,0 +1,14 @@
+# Junk / huge files that must not be uploaded with every deploy.
+# (They still exist in git history — see README "Known junk files".)
+archive.zip
+big.txt
+bigfiles.txt
+allfiles.txt
+download.jpeg
+download (1).jpeg
+download (2).jpeg
+screenshot
+fakedata
+server/package-lock.json
+functions
+myfunction

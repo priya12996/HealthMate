@@ -26,6 +26,7 @@ import BMICalculator from "./components/BMI/BMICalculator";
 import Quiz from "./components/Quiz/Quiz";
 
 import Authprovider from "./Context/Authprovider";
+import DemoBanner from "./components/DemoBanner";
 
 import { ThemeProvider } from "@mui/material";
 import { createTheme } from "@mui/material/styles";
@@ -52,6 +53,7 @@ function App() {
       <ThemeProvider theme={myTheme}>
         <BrowserRouter>
           <Header />
+          <DemoBanner />
 
           <Routes>
             <Route path="/" element={<Home />} />

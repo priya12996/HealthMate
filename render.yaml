@@ -1,0 +1,16 @@
+# Optional: host the backend on Render instead of (or as well as) the
+# Vercel serverless function. Then set REACT_APP_API_URL in Vercel to the
+# Render URL and redeploy the frontend.
+services:
+  - type: web
+    name: healthmate-api
+    runtime: node
+    rootDir: server
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: MONGODB_URI
+        sync: false # paste Atlas URI in Render dashboard; unset = demo mode
+      - key: CORS_ORIGINS
+        sync: false # e.g. https://your-healthmate.vercel.app
