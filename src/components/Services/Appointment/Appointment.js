@@ -1208,7 +1208,7 @@ import {
   MenuItem,
 } from "@mui/material";
 import Autocomplete from "@mui/material/Autocomplete";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import swal from "sweetalert";
 import {
   LocalizationProvider,
@@ -1229,6 +1229,45 @@ const Appointment = () => {
   const [date, setDate] = useState(new Date());
   const [booking, setBooking] = useState(false);
   const [hospitalsLoading, setHospitalsLoading] = useState(false);
+  // Email OTP verification (real, via Brevo on the backend). null =
+  // still checking /api/health; false = server has no BREVO_API_KEY yet,
+  // so the UI says so honestly instead of showing a fake OTP step.
+  const [otpConfigured, setOtpConfigured] = useState(null);
+  const [otp, setOtp] = useState("");
+  const [otpSent, setOtpSent] = useState(false);
+  const [sendingOtp, setSendingOtp] = useState(false);
+
+  useEffect(() => {
+    fetch(`${API_URL}/api/health`)
+      .then((r) => r.json())
+      .then((d) => setOtpConfigured(Boolean(d.emailVerificationConfigured)))
+      .catch(() => setOtpConfigured(false));
+  }, []);
+
+  const handleSendOtp = async () => {
+    if (!email) {
+      swal("Pehle apna email bharo 📧");
+      return;
+    }
+    setSendingOtp(true);
+    try {
+      const response = await fetch(`${API_URL}/api/appointments/send-otp`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
+      });
+      const resData = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(resData.error || "OTP bhejne me dikkat aayi");
+      }
+      setOtpSent(true);
+      swal("OTP tumhare email par bhej diya 📧 10 minute valid hai.");
+    } catch (error) {
+      swal(error.message || "OTP bhejne me dikkat aayi ❌");
+    } finally {
+      setSendingOtp(false);
+    }
+  };
 
   // ✅ Hospital Name Fix
   const getHospitalName = (h) => {
@@ -1344,7 +1383,8 @@ const Appointment = () => {
           name,
           email,
           problem: problem || "",
-          date: date instanceof Date ? date.toISOString() : new Date(date).toISOString()
+          date: date instanceof Date ? date.toISOString() : new Date(date).toISOString(),
+          ...(otpConfigured ? { otp: otp.trim() } : {})
         })
       });
 
@@ -1355,7 +1395,12 @@ const Appointment = () => {
       }
 
       swal(
-        `Appointment booked at ${hospital} (${department}) 🎉`,
+        `Appointment booked at ${hospital} (${department}) 🎉` +
+          (resData.emailVerified
+            ? " Email verified ✅"
+            : resData.warning
+            ? `\n⚠️ ${resData.warning}`
+            : ""),
         { icon: "success" }
       );
     } catch (error) {
@@ -1471,9 +1516,47 @@ const Appointment = () => {
               onChange={(e) => setProblem(e.target.value)}
             />
 
+            {otpConfigured === true && (
+              <>
+                <Typography sx={{ mt: 2 }}>
+                  📧 Booking confirm karne ke liye email OTP verification
+                  zaroori hai. OTP tumhare email par jayega (10 minute valid).
+                </Typography>
+                <Button
+                  onClick={handleSendOtp}
+                  disabled={sendingOtp || !email}
+                  variant="outlined"
+                  sx={{ mt: 1 }}
+                >
+                  {sendingOtp
+                    ? "OTP bhej rahe hain..."
+                    : otpSent
+                    ? "OTP dobara bhejo (Resend)"
+                    : "Email par OTP bhejo"}
+                </Button>
+                <TextField
+                  label="6-digit OTP"
+                  fullWidth
+                  sx={{ mt: 2 }}
+                  value={otp}
+                  onChange={(e) =>
+                    setOtp(e.target.value.replace(/[^0-9]/g, "").slice(0, 6))
+                  }
+                  inputProps={{ inputMode: "numeric", maxLength: 6 }}
+                />
+              </>
+            )}
+            {otpConfigured === false && (
+              <Typography sx={{ mt: 2, color: "text.secondary" }}>
+                ⚠️ Email verification abhi server par configure nahi hai
+                (BREVO_API_KEY set nahi hai), isliye booking bina email
+                verification ke save hogi.
+              </Typography>
+            )}
+
             <Button
               onClick={handleBooking}
-              disabled={booking}
+              disabled={booking || (otpConfigured === true && otp.length !== 6)}
               fullWidth
               variant="contained"
               sx={{ mt: 3 }}

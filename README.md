@@ -45,7 +45,8 @@ The same `server/app.js` runs in both places:
 | Endpoint | What it does |
 |---|---|
 | `GET /api/health` | Status, demo-mode flag, database + ML info |
-| `POST /api/appointments` | Book an appointment (MongoDB if configured, else in-memory demo; past dates rejected, exact duplicates return 409) |
+| `POST /api/appointments/send-otp` | Email a 6-digit booking OTP via Brevo HTTPS API (hashed in DB, 10-min expiry, rate-limited; 503 honestly if `BREVO_API_KEY`/`EMAIL_FROM` unset) |
+| `POST /api/appointments` | Book an appointment (Postgres/MongoDB if configured, else in-memory demo; past dates rejected, exact duplicates return 409; when Brevo is configured the emailed OTP must verify before the booking confirms, otherwise the booking is saved labelled `emailVerified:false`) |
 | `GET /api/appointments?email=…` | My bookings for an email |
 | `DELETE /api/appointments/:id` | Cancel a booking |
 | `GET /api/hospitals?lat=…&lng=…&radius=…` | Real nearby hospitals (OSM Nominatim → Overpass mirrors, 1h cache, distance-sorted, labelled demo fallback if OSM is down) |

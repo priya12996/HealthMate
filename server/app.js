@@ -22,6 +22,7 @@
  *
  * ⚠️ Educational demo only. Nothing here is medical advice or diagnosis.
  */
+const crypto = require("crypto");
 const express = require("express");
 const cors = require("cors");
 const { SYMPTOMS, predictSymptoms, MODEL_INFO } = require("./symptomModel");
@@ -158,7 +159,21 @@ function connectPg() {
           CREATE UNIQUE INDEX IF NOT EXISTS healthmate_appt_unique
             ON healthmate_appointments (lower(email), hospital, department, date);
           CREATE INDEX IF NOT EXISTS healthmate_appt_email
-            ON healthmate_appointments (lower(email), date);`);
+            ON healthmate_appointments (lower(email), date);
+          ALTER TABLE healthmate_appointments
+            ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT false;
+          CREATE TABLE IF NOT EXISTS healthmate_email_otps (
+            id BIGSERIAL PRIMARY KEY,
+            email TEXT NOT NULL,
+            otp_hash TEXT NOT NULL,
+            salt TEXT NOT NULL,
+            attempts INT NOT NULL DEFAULT 0,
+            expires_at TIMESTAMPTZ NOT NULL,
+            consumed_at TIMESTAMPTZ,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+          );
+          CREATE INDEX IF NOT EXISTS healthmate_otp_email
+            ON healthmate_email_otps (lower(email), created_at DESC);`);
         pgState = "postgres";
         return true;
       } catch (err) {
@@ -176,6 +191,7 @@ const pgRow = (r) => ({
   department: r.department, name: r.name, email: r.email,
   problem: r.problem, date: new Date(r.date).toISOString(),
   createdAt: new Date(r.created_at).toISOString(),
+  emailVerified: Boolean(r.email_verified),
 });
 
 function connectMongo() {
@@ -218,6 +234,185 @@ const dbName = () =>
   mongoState === "mongodb" ? "mongodb" :
   "in-memory-demo (set DATABASE_URL for Neon Postgres or MONGODB_URI for Atlas)";
 
+
+// ------------------------------------------------------- email OTP verify
+// Real email verification for appointment booking, GramVerse-style:
+// a 6-digit OTP is emailed via the Brevo HTTPS API and the booking is
+// confirmed only after the OTP is verified. OTPs are stored hashed
+// (salted SHA-256) with a 10-minute expiry and a 5-attempt cap, in
+// Postgres when DATABASE_URL is set, else in memory (single instance).
+//
+// Configuration (host env vars — never commit real values):
+//   BREVO_API_KEY  Brevo API key (Transactional email permission)
+//   EMAIL_FROM     verified Brevo sender address
+// Without BOTH, verification is honestly reported as not configured:
+// send-otp returns 503 and bookings are saved labelled unverified.
+// No fake/on-screen OTP is ever shown.
+const emailVerificationConfigured = () =>
+  Boolean(process.env.BREVO_API_KEY && process.env.EMAIL_FROM);
+const OTP_TTL_MS = 10 * 60 * 1000;
+const OTP_MAX_ATTEMPTS = 5;
+const OTP_MAX_SENDS_PER_10MIN = 3;
+const memoryOtps = []; // {email, otpHash, salt, attempts, expiresAt, consumedAt, createdAt}
+
+const hashOtp = (otp, salt) =>
+  crypto.createHash("sha256").update(`${salt}:${otp}`).digest("hex");
+
+async function storeOtp(email, otp) {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const otpHash = hashOtp(otp, salt);
+  const expiresAt = new Date(Date.now() + OTP_TTL_MS);
+  if (await connectPg()) {
+    await pgPool.query(
+      `INSERT INTO healthmate_email_otps (email, otp_hash, salt, expires_at)
+       VALUES ($1,$2,$3,$4)`,
+      [email, otpHash, salt, expiresAt]
+    );
+  } else {
+    memoryOtps.push({
+      email, otpHash, salt, attempts: 0,
+      expiresAt: expiresAt.getTime(), consumedAt: null, createdAt: Date.now(),
+    });
+    if (memoryOtps.length > 1000) memoryOtps.splice(0, memoryOtps.length - 1000);
+  }
+}
+
+async function recentOtpSends(email) {
+  const since = new Date(Date.now() - OTP_TTL_MS);
+  if (await connectPg()) {
+    const { rows } = await pgPool.query(
+      `SELECT count(*)::int AS n FROM healthmate_email_otps
+        WHERE lower(email) = $1 AND created_at > $2`,
+      [email, since]
+    );
+    return rows[0].n;
+  }
+  return memoryOtps.filter(
+    (o) => o.email === email && o.createdAt > since.getTime()
+  ).length;
+}
+
+// Returns { ok:true } or { ok:false, error } — consumes the OTP on success.
+async function verifyOtp(email, otp) {
+  if (!/^\d{6}$/.test(String(otp || ""))) {
+    return { ok: false, error: "6-digit OTP is required to confirm the booking" };
+  }
+  if (await connectPg()) {
+    const { rows } = await pgPool.query(
+      `SELECT * FROM healthmate_email_otps
+        WHERE lower(email) = $1 AND consumed_at IS NULL
+        ORDER BY created_at DESC LIMIT 1`,
+      [email]
+    );
+    const row = rows[0];
+    if (!row || new Date(row.expires_at).getTime() < Date.now()) {
+      return { ok: false, error: "OTP expired or not sent — please request a new OTP" };
+    }
+    if (row.attempts >= OTP_MAX_ATTEMPTS) {
+      return { ok: false, error: "Too many wrong OTP attempts — please request a new OTP" };
+    }
+    const match = crypto.timingSafeEqual(
+      Buffer.from(hashOtp(String(otp), row.salt)),
+      Buffer.from(row.otp_hash)
+    );
+    if (!match) {
+      await pgPool.query(
+        "UPDATE healthmate_email_otps SET attempts = attempts + 1 WHERE id = $1",
+        [row.id]
+      );
+      return { ok: false, error: "Wrong OTP — please check your email and try again" };
+    }
+    await pgPool.query(
+      "UPDATE healthmate_email_otps SET consumed_at = now() WHERE id = $1",
+      [row.id]
+    );
+    return { ok: true };
+  }
+  const entry = [...memoryOtps].reverse().find(
+    (o) => o.email === email && !o.consumedAt
+  );
+  if (!entry || entry.expiresAt < Date.now()) {
+    return { ok: false, error: "OTP expired or not sent — please request a new OTP" };
+  }
+  if (entry.attempts >= OTP_MAX_ATTEMPTS) {
+    return { ok: false, error: "Too many wrong OTP attempts — please request a new OTP" };
+  }
+  const match = crypto.timingSafeEqual(
+    Buffer.from(hashOtp(String(otp), entry.salt)),
+    Buffer.from(entry.otpHash)
+  );
+  if (!match) {
+    entry.attempts += 1;
+    return { ok: false, error: "Wrong OTP — please check your email and try again" };
+  }
+  entry.consumedAt = Date.now();
+  return { ok: true };
+}
+
+async function sendOtpEmail(email, otp) {
+  const apiUrl = process.env.BREVO_API_URL || "https://api.brevo.com/v3/smtp/email";
+  const response = await fetch(apiUrl, {
+    method: "POST",
+    headers: {
+      "api-key": process.env.BREVO_API_KEY,
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify({
+      sender: { name: "HealthMate", email: process.env.EMAIL_FROM },
+      to: [{ email }],
+      subject: "HealthMate - Email Verification OTP",
+      textContent:
+        `Hello,\n\nYour HealthMate appointment verification OTP is: ${otp}\n` +
+        "This OTP is valid for 10 minutes. Please do not share it with anyone.\n\n" +
+        "Regards,\nHealthMate Team",
+    }),
+  });
+  if (!response.ok) {
+    // Never log the OTP or the API key; status only.
+    throw new Error(`Brevo send failed with HTTP ${response.status}`);
+  }
+}
+
+app.post("/api/appointments/send-otp", rateLimit(10), async (req, res) => {
+  if (!isPlainObject(req.body)) {
+    return res.status(400).json({ error: "JSON body is required" });
+  }
+  const emailRaw = cleanString(req.body.email, 254);
+  const email = emailRaw ? emailRaw.toLowerCase() : null;
+  if (!email || !EMAIL_RE.test(email)) {
+    return res.status(400).json({ error: "Valid email is required" });
+  }
+  if (!emailVerificationConfigured()) {
+    return res.status(503).json({
+      error:
+        "Email verification is not configured yet (BREVO_API_KEY / EMAIL_FROM missing on the server). " +
+        "No OTP was sent.",
+      emailVerificationConfigured: false,
+    });
+  }
+  try {
+    if ((await recentOtpSends(email)) >= OTP_MAX_SENDS_PER_10MIN) {
+      return res.status(429).json({
+        error: "Too many OTP requests for this email — please wait 10 minutes",
+      });
+    }
+    const otp = String(crypto.randomInt(100000, 1000000));
+    await sendOtpEmail(email, otp); // send first: never store an unsent OTP
+    await storeOtp(email, otp);
+    return res.json({
+      message: "OTP sent to your email. It is valid for 10 minutes.",
+      emailVerificationConfigured: true,
+      expiresInMinutes: 10,
+    });
+  } catch (err) {
+    console.error("OTP send error:", err.message);
+    return res.status(502).json({
+      error: "Could not send the OTP email — please try again in a minute",
+    });
+  }
+});
+
 // ---------------------------------------------------------------- health
 function healthPayload() {
   return {
@@ -225,11 +420,13 @@ function healthPayload() {
     service: "healthmate-api",
     demoMode: isDemo(),
     database: dbName(),
+    emailVerificationConfigured: emailVerificationConfigured(),
     ml: MODEL_INFO.model,
     endpoints: [
       "GET /api/health",
       "POST /api/predict",
       "GET /api/symptoms",
+      "POST /api/appointments/send-otp",
       "POST /api/appointments",
       "GET /api/appointments?email=",
       "DELETE /api/appointments/:id",
@@ -288,22 +485,42 @@ app.post("/api/appointments", rateLimit(20), async (req, res) => {
       error: "Appointment date is in the past — please pick a future date and time",
     });
   }
+  // Email OTP gate: when Brevo is configured the booking is confirmed
+  // only after the OTP emailed to this address is verified. When it is
+  // not configured, the booking is saved honestly labelled unverified.
+  let emailVerified = false;
+  if (emailVerificationConfigured()) {
+    const check = await verifyOtp(email, req.body.otp);
+    if (!check.ok) {
+      return res.status(400).json({
+        error: check.error,
+        emailVerificationConfigured: true,
+        otpRequired: true,
+      });
+    }
+    emailVerified = true;
+  }
   const record = {
     city, hospital, department, name, email,
     problem, date: when,
   };
+  const verificationNote = emailVerified
+    ? undefined
+    : "Email verification is not configured on the server yet, so this booking is saved without email verification.";
   if (await connectPg()) {
     try {
       const { rows } = await pgPool.query(
         `INSERT INTO healthmate_appointments
-           (city, hospital, department, name, email, problem, date)
-         VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
-        [city, hospital, department, name, email, problem, when]
+           (city, hospital, department, name, email, problem, date, email_verified)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+        [city, hospital, department, name, email, problem, when, emailVerified]
       );
       return res.status(201).json({
         message: "Appointment saved successfully!",
         data: pgRow(rows[0]),
         demoMode: false,
+        emailVerified,
+        ...(verificationNote ? { warning: verificationNote } : {}),
       });
     } catch (err) {
       if (err.code === "23505") { // unique index: duplicate guard in DB
@@ -330,6 +547,8 @@ app.post("/api/appointments", rateLimit(20), async (req, res) => {
         message: "Appointment saved successfully!",
         data: saved,
         demoMode: false,
+        emailVerified,
+        ...(verificationNote ? { warning: verificationNote } : {}),
       });
     } catch (err) {
       console.error("Appointment save error:", err.message);
@@ -353,12 +572,15 @@ app.post("/api/appointments", rateLimit(20), async (req, res) => {
     date: when.toISOString(),
     createdAt: new Date().toISOString(),
     demo: true,
+    emailVerified,
   };
   demoAppointments.push(demoRecord);
   return res.status(201).json({
     message: "Appointment saved (demo mode — in memory only, resets on restart)",
     data: demoRecord,
     demoMode: true,
+    emailVerified,
+    ...(verificationNote ? { warning: verificationNote } : {}),
   });
 });
 
