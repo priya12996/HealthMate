@@ -16,7 +16,7 @@ medicine-photo OCR.
 
 - **Doctors & services** — browse doctors/services (sample JSON data), protected routes via Firebase Auth (email + Google).
 - **Appointment booking** — city search (OpenStreetMap Nominatim), real nearby hospitals for that city, booking saved via the backend API; "my bookings" lookup + cancel by email.
-- **Nearby hospitals** — geolocation → real hospitals from OpenStreetMap Overpass, sorted by distance, with Maps/booking links.
+- **Nearby hospitals** — geolocation → real hospitals from OpenStreetMap (Nominatim first, Overpass mirrors as fallback; 1-hour in-memory cache per ~1km grid, stale-cache before labelled demo fallback), sorted by distance with `distance_km`, Maps/booking links.
 - **Symptom checker** — pick from 8 symptoms, get top-3 possible conditions with confidence + general advice (demo ML model, see below).
 - **Health chatbot (Hinglish)** — rule-based replies for diet, fever, hospitals, appointments, BMI, water… plus **medicine scan**: upload a medicine photo, OCR (tesseract.js, in-browser) reads the name, backend returns general info.
 - **Trackers & extras** — BMI calculator, water tracker, period tracker, mood selector, diet plan/suggestions, health quiz, gamification/leaderboard.
@@ -45,10 +45,10 @@ The same `server/app.js` runs in both places:
 | Endpoint | What it does |
 |---|---|
 | `GET /api/health` | Status, demo-mode flag, database + ML info |
-| `POST /api/appointments` | Book an appointment (MongoDB if configured, else in-memory demo) |
+| `POST /api/appointments` | Book an appointment (MongoDB if configured, else in-memory demo; past dates rejected, exact duplicates return 409) |
 | `GET /api/appointments?email=…` | My bookings for an email |
 | `DELETE /api/appointments/:id` | Cancel a booking |
-| `GET /api/hospitals?lat=…&lng=…&radius=…` | Real nearby hospitals (OSM Overpass, mirror fallback, labelled demo fallback if Overpass is down/rate-limited) |
+| `GET /api/hospitals?lat=…&lng=…&radius=…` | Real nearby hospitals (OSM Nominatim → Overpass mirrors, 1h cache, distance-sorted, labelled demo fallback if OSM is down) |
 | `POST /api/predict` (legacy `POST /predict`) | `{fever:1,cough:1,…}` → top-3 `{disease, confidence}` + disclaimer |
 | `GET /api/symptoms` | Model info: symptoms, conditions, dataset size |
 | `POST /api/chat` (legacy `POST /chat`) | Hinglish rule-based chatbot reply |

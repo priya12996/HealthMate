@@ -307,9 +307,18 @@ function Hospitals() {
           const lng = position.coords.longitude;
 
           const BACKEND_URL = API_URL;
-          const res = await fetch(
-            `${BACKEND_URL}/api/hospitals?lat=${lat}&lng=${lng}`
-          );
+          // Overpass can be slow; don't spin forever.
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 25000);
+          let res;
+          try {
+            res = await fetch(
+              `${BACKEND_URL}/api/hospitals?lat=${lat}&lng=${lng}`,
+              { signal: controller.signal }
+            );
+          } finally {
+            clearTimeout(timer);
+          }
 
           if (!res.ok) throw new Error("Server error");
 
@@ -320,7 +329,12 @@ function Hospitals() {
 
           const withDistance = hospitalsData.map((h) => ({
             ...h,
-            distance: getDistance(lat, lng, h.lat, h.lon),
+            // Server now sends distance_km (sorted nearest-first);
+            // fall back to computing it for older responses.
+            distance:
+              typeof h.distance_km === "number"
+                ? h.distance_km
+                : getDistance(lat, lng, h.lat, h.lon),
           }));
 
           withDistance.sort((a, b) => a.distance - b.distance);
@@ -336,7 +350,9 @@ function Hospitals() {
       () => {
         setError("Location permission denied");
         setLoading(false);
-      }
+      },
+      // Without a timeout, a stuck permission prompt = infinite loading.
+      { timeout: 10000, maximumAge: 300000 }
     );
   }, []);
 

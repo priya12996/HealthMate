@@ -219,12 +219,27 @@ app.post("/api/appointments", rateLimit(20), async (req, res) => {
   if (when.getTime() > Date.now() + 366 * 86400000) {
     return res.status(400).json({ error: "Appointment date is too far in the future" });
   }
+  // 1-hour grace: the form defaults to "now", so a booking submitted a few
+  // minutes after opening the page must not be rejected as "in the past".
+  if (when.getTime() < Date.now() - 3600000) {
+    return res.status(400).json({
+      error: "Appointment date is in the past — please pick a future date and time",
+    });
+  }
   const record = {
     city, hospital, department, name, email,
     problem, date: when,
   };
   if (await connectMongo()) {
     try {
+      const duplicate = await Appointment.findOne({
+        email, hospital, department, date: when,
+      }).lean();
+      if (duplicate) {
+        return res.status(409).json({
+          error: "You already have this appointment booked (same hospital, department and time)",
+        });
+      }
       const saved = await new Appointment(record).save();
       return res.status(201).json({
         message: "Appointment saved successfully!",
@@ -235,6 +250,16 @@ app.post("/api/appointments", rateLimit(20), async (req, res) => {
       console.error("Appointment save error:", err.message);
       return res.status(500).json({ error: "Failed to save appointment" });
     }
+  }
+  const isDuplicate = demoAppointments.some(
+    (a) => a.email.toLowerCase() === email && a.hospital === hospital &&
+      a.department === department &&
+      new Date(a.date).getTime() === when.getTime()
+  );
+  if (isDuplicate) {
+    return res.status(409).json({
+      error: "You already have this appointment booked (same hospital, department and time)",
+    });
   }
   demoSeq += 1;
   const demoRecord = {
@@ -297,8 +322,67 @@ app.delete("/api/appointments/:id", async (req, res) => {
 });
 
 // ---------------------------------------------------------------- hospitals
-// Real data from OpenStreetMap Overpass; labelled demo fallback if it fails,
-// so the page still renders offline / in demo deployments.
+// Real hospital data from OpenStreetMap, with a labelled demo fallback so
+// the page still renders if every upstream is down.
+//
+// Why this used to return demo data in production:
+//   1. Overpass rejects requests without a descriptive User-Agent
+//      (HTTP 406), and Node's fetch sends a generic one.
+//   2. The Overpass mirrors are slow/flaky (kumi intermittently returns
+//      HTTP 200 with an HTML runtime error; overpass-api.de can take
+//      10-30s), so lookups timed out inside the serverless limit.
+// Now: Nominatim (OSM search, ~1s) first, Overpass mirrors as fallback,
+// and results cached in memory for an hour per ~1km grid cell (which
+// also keeps us well inside the Nominatim/Overpass usage policies).
+// A stale cached result is served before demo data.
+const hospitalCache = new Map(); // key -> { at, payload }
+const HOSPITAL_CACHE_MS = 60 * 60 * 1000;
+const OSM_HEADERS = {
+  Accept: "application/json",
+  // Required by the OSM usage policies; without it Overpass says 406.
+  "User-Agent":
+    "HealthMate/1.0 (educational demo; github.com/priya12996/HealthMate)",
+};
+
+function distanceKm(lat1, lon1, lat2, lon2) {
+  const toRad = (d) => (d * Math.PI) / 180;
+  const a =
+    Math.sin(toRad(lat2 - lat1) / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+      Math.sin(toRad(lon2 - lon1) / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+async function fetchJson(url, options, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, { ...options, signal: controller.signal });
+    if (!response.ok) throw new Error(`HTTP ${response.status} from ${new URL(url).host}`);
+    return await response.json(); // HTML error pages throw here -> fallback
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function normaliseHospitals(raw, lat, lng) {
+  const seen = new Set();
+  return raw
+    .filter((h) => Number.isFinite(h.lat) && Number.isFinite(h.lon) && h.tags.name)
+    .map((h) => ({
+      ...h,
+      distance_km: Math.round(distanceKm(lat, lng, h.lat, h.lon) * 100) / 100,
+    }))
+    .filter((h) => {
+      const key = `${h.tags.name.toLowerCase()}|${h.lat.toFixed(4)}|${h.lon.toFixed(4)}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .sort((a, b) => a.distance_km - b.distance_km)
+    .slice(0, 50);
+}
+
 app.get("/api/hospitals", async (req, res) => {
   const lat = Number(req.query.lat);
   const lng = Number(req.query.lng);
@@ -307,50 +391,79 @@ app.get("/api/hospitals", async (req, res) => {
     return res.status(400).json({ error: "Valid lat and lng are required" });
   }
   const radius = Math.min(50000, Math.max(500, Number(req.query.radius) || 10000));
-  const query = `[out:json][timeout:20];(` +
-    `node["amenity"="hospital"](around:${radius},${lat},${lng});` +
-    `way["amenity"="hospital"](around:${radius},${lat},${lng});` +
-    `relation["amenity"="hospital"](around:${radius},${lat},${lng});` +
-    `);out center;`;
-  const OVERPASS_MIRRORS = [
-    "https://overpass.kumi.systems/api/interpreter",
-    "https://overpass-api.de/api/interpreter",
+  // ~1km grid: nearby users share one upstream lookup.
+  const cacheKey = `${lat.toFixed(2)},${lng.toFixed(2)},${radius}`;
+  const cached = hospitalCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < HOSPITAL_CACHE_MS) {
+    return res.json({ ...cached.payload, cached: true });
+  }
+
+  const attempts = [
+    async () => {
+      // Nominatim structured search inside a bounding box (~radius).
+      const dLat = radius / 111000;
+      const dLng = radius / (111000 * Math.max(0.2, Math.cos((lat * Math.PI) / 180)));
+      const viewbox = `${lng - dLng},${lat + dLat},${lng + dLng},${lat - dLat}`;
+      const url = "https://nominatim.openstreetmap.org/search" +
+        `?format=jsonv2&amenity=hospital&viewbox=${viewbox}&bounded=1&limit=50`;
+      const data = await fetchJson(url, { headers: OSM_HEADERS }, 6000);
+      if (!Array.isArray(data)) throw new Error("Unexpected Nominatim response");
+      return {
+        source: "openstreetmap-nominatim",
+        raw: data.map((h) => ({
+          lat: Number(h.lat), lon: Number(h.lon),
+          tags: { name: h.name || (h.display_name || "").split(",")[0] },
+        })),
+      };
+    },
+    ...[
+      "https://overpass.kumi.systems/api/interpreter",
+      "https://overpass-api.de/api/interpreter",
+    ].map((mirror) => async () => {
+      const query = `[out:json][timeout:15];` +
+        `nwr["amenity"="hospital"](around:${radius},${lat},${lng});` +
+        `out center tags;`;
+      const data = await fetchJson(mirror, {
+        method: "POST",
+        headers: { ...OSM_HEADERS, "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ data: query }).toString(),
+      }, 8000);
+      return {
+        source: "openstreetmap-overpass",
+        raw: (data.elements || []).map((el) => ({
+          lat: el.lat ?? el.center?.lat,
+          lon: el.lon ?? el.center?.lon,
+          tags: el.tags || {},
+        })),
+      };
+    }),
   ];
+
   let lastError = null;
-  for (const mirror of OVERPASS_MIRRORS) {
-   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 12000);
-    const response = await fetch(mirror, {
-      method: "POST",
-      headers: { "Content-Type": "text/plain" },
-      body: query,
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
-    if (!response.ok) throw new Error(`Overpass HTTP ${response.status}`);
-    const data = await response.json();
-    const elements = (data.elements || [])
-      .map((el) => ({
-        lat: el.lat ?? el.center?.lat,
-        lon: el.lon ?? el.center?.lon,
-        tags: el.tags || {},
-      }))
-      .filter((h) => Number.isFinite(h.lat) && Number.isFinite(h.lon) && h.tags.name);
-    return res.json({ count: elements.length, elements, source: "openstreetmap-overpass" });
-   } catch (err) {
-    lastError = err;
-   }
+  for (const attempt of attempts) {
+    try {
+      const { source, raw } = await attempt();
+      const elements = normaliseHospitals(raw, lat, lng);
+      const payload = { count: elements.length, elements, source };
+      if (hospitalCache.size > 500) hospitalCache.clear();
+      hospitalCache.set(cacheKey, { at: Date.now(), payload });
+      return res.json({ ...payload, cached: false });
+    } catch (err) {
+      lastError = err;
+    }
   }
-  {
-    console.error("Overpass unavailable, demo hospitals:", lastError && lastError.message);
-    const elements = [
-      { lat: lat + 0.01, lon: lng + 0.01, tags: { name: "Demo General Hospital (demo data)" } },
-      { lat: lat - 0.015, lon: lng + 0.008, tags: { name: "Demo City Care Hospital (demo data)" } },
-      { lat: lat + 0.02, lon: lng - 0.012, tags: { name: "Demo Sunrise Clinic (demo data)" } },
-    ];
-    return res.json({ count: elements.length, elements, source: "demo-fallback" });
+  if (cached) {
+    // Real but stale beats demo data.
+    return res.json({ ...cached.payload, cached: true, stale: true });
   }
+  console.error("OSM hospital lookup unavailable, demo hospitals:",
+    lastError && lastError.message);
+  const elements = normaliseHospitals([
+    { lat: lat + 0.01, lon: lng + 0.01, tags: { name: "Demo General Hospital (demo data)" } },
+    { lat: lat - 0.015, lon: lng + 0.008, tags: { name: "Demo City Care Hospital (demo data)" } },
+    { lat: lat + 0.02, lon: lng - 0.012, tags: { name: "Demo Sunrise Clinic (demo data)" } },
+  ], lat, lng);
+  return res.json({ count: elements.length, elements, source: "demo-fallback" });
 });
 
 // ---------------------------------------------------------------- symptom ML
@@ -386,7 +499,10 @@ function handlePredict(req, res) {
   });
 }
 app.post(["/predict", "/api/predict"], rateLimit(60), handlePredict);
-app.get("/api/symptoms", (req, res) => res.json({ ...MODEL_INFO, disclaimer: DISCLAIMER }));
+app.get("/api/symptoms", (req, res) => {
+  res.set("Cache-Control", "public, max-age=3600");
+  return res.json({ ...MODEL_INFO, disclaimer: DISCLAIMER });
+});
 
 // ---------------------------------------------------------------- chatbot
 const CHAT_RULES = [

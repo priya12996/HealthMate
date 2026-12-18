@@ -1243,7 +1243,7 @@ const Appointment = () => {
 
     try {
       const res = await fetch(
-        `https://corsproxy.io/?https://nominatim.openstreetmap.org/search?format=json&q=${value}&countrycodes=in`
+        `https://corsproxy.io/?https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(value)}&countrycodes=in`
       );
 
       const data = await res.json();
