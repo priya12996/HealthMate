@@ -120,6 +120,64 @@ let Appointment = null;
 let mongoPromise = null;
 let mongoState = process.env.MONGODB_URI ? "connecting" : "demo";
 
+// Postgres (preferred): set DATABASE_URL (e.g. a free Neon database —
+// use a SEPARATE database/schema for HealthMate, never share another
+// app's tables). Table + unique index are created on first use, so the
+// only provisioning step is pasting the connection string into the
+// host's env vars. The unique index enforces the duplicate guard in
+// the database itself, not just in app code.
+let pgPool = null;
+let pgPromise = null;
+let pgState = process.env.DATABASE_URL ? "connecting" : "off";
+function connectPg() {
+  if (!process.env.DATABASE_URL) return Promise.resolve(false);
+  if (!pgPromise) {
+    pgPromise = (async () => {
+      try {
+        const { Pool } = require("pg"); // lazy: demo mode needs no pg
+        pgPool = new Pool({
+          connectionString: process.env.DATABASE_URL,
+          ssl: /localhost|127\.0\.0\.1/.test(process.env.DATABASE_URL)
+            ? false
+            : { rejectUnauthorized: false },
+          max: 3,
+          connectionTimeoutMillis: 8000,
+        });
+        await pgPool.query(`
+          CREATE TABLE IF NOT EXISTS healthmate_appointments (
+            id BIGSERIAL PRIMARY KEY,
+            city TEXT NOT NULL,
+            hospital TEXT NOT NULL,
+            department TEXT NOT NULL,
+            name TEXT NOT NULL,
+            email TEXT NOT NULL,
+            problem TEXT NOT NULL DEFAULT '',
+            date TIMESTAMPTZ NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+          );
+          CREATE UNIQUE INDEX IF NOT EXISTS healthmate_appt_unique
+            ON healthmate_appointments (lower(email), hospital, department, date);
+          CREATE INDEX IF NOT EXISTS healthmate_appt_email
+            ON healthmate_appointments (lower(email), date);`);
+        pgState = "postgres";
+        return true;
+      } catch (err) {
+        console.error("Postgres unavailable, falling back:", err.message);
+        pgState = "off";
+        pgPromise = null; // allow a later retry
+        return false;
+      }
+    })();
+  }
+  return pgPromise;
+}
+const pgRow = (r) => ({
+  id: String(r.id), city: r.city, hospital: r.hospital,
+  department: r.department, name: r.name, email: r.email,
+  problem: r.problem, date: new Date(r.date).toISOString(),
+  createdAt: new Date(r.created_at).toISOString(),
+});
+
 function connectMongo() {
   if (!process.env.MONGODB_URI) return Promise.resolve(false);
   if (!mongoPromise) {
@@ -154,7 +212,11 @@ function connectMongo() {
   return mongoPromise;
 }
 
-const isDemo = () => mongoState !== "mongodb";
+const isDemo = () => pgState !== "postgres" && mongoState !== "mongodb";
+const dbName = () =>
+  pgState === "postgres" ? "postgres" :
+  mongoState === "mongodb" ? "mongodb" :
+  "in-memory-demo (set DATABASE_URL for Neon Postgres or MONGODB_URI for Atlas)";
 
 // ---------------------------------------------------------------- health
 function healthPayload() {
@@ -162,7 +224,7 @@ function healthPayload() {
     status: "ok",
     service: "healthmate-api",
     demoMode: isDemo(),
-    database: isDemo() ? "in-memory-demo (set MONGODB_URI for Atlas)" : "mongodb",
+    database: dbName(),
     ml: MODEL_INFO.model,
     endpoints: [
       "GET /api/health",
@@ -182,8 +244,8 @@ function healthPayload() {
 app.get(["/", "/health", "/api/health"], async (req, res) => {
   // Never let a slow Mongo connect stall the health check / banner.
   await Promise.race([
-    connectMongo(),
-    new Promise((resolve) => setTimeout(resolve, 1500)),
+    Promise.all([connectPg(), connectMongo()]),
+    new Promise((resolve) => setTimeout(resolve, 2500)),
   ]);
   res.json(healthPayload());
 });
@@ -230,6 +292,29 @@ app.post("/api/appointments", rateLimit(20), async (req, res) => {
     city, hospital, department, name, email,
     problem, date: when,
   };
+  if (await connectPg()) {
+    try {
+      const { rows } = await pgPool.query(
+        `INSERT INTO healthmate_appointments
+           (city, hospital, department, name, email, problem, date)
+         VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+        [city, hospital, department, name, email, problem, when]
+      );
+      return res.status(201).json({
+        message: "Appointment saved successfully!",
+        data: pgRow(rows[0]),
+        demoMode: false,
+      });
+    } catch (err) {
+      if (err.code === "23505") { // unique index: duplicate guard in DB
+        return res.status(409).json({
+          error: "You already have this appointment booked (same hospital, department and time)",
+        });
+      }
+      console.error("Appointment save error:", err.message);
+      return res.status(500).json({ error: "Failed to save appointment" });
+    }
+  }
   if (await connectMongo()) {
     try {
       const duplicate = await Appointment.findOne({
@@ -283,6 +368,19 @@ app.get("/api/appointments", async (req, res) => {
   if (!email || email.length > 254 || !EMAIL_RE.test(email)) {
     return res.status(400).json({ error: "Valid query ?email= is required" });
   }
+  if (await connectPg()) {
+    try {
+      const { rows } = await pgPool.query(
+        `SELECT * FROM healthmate_appointments
+          WHERE lower(email) = $1 ORDER BY date ASC LIMIT 200`,
+        [email]
+      );
+      return res.json({ appointments: rows.map(pgRow), demoMode: false });
+    } catch (err) {
+      console.error("Appointment list error:", err.message);
+      return res.status(500).json({ error: "Failed to load appointments" });
+    }
+  }
   if (await connectMongo()) {
     try {
       const rows = await Appointment.find({ email: new RegExp(`^${email.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i") })
@@ -305,6 +403,25 @@ app.get("/api/appointments", async (req, res) => {
 app.delete("/api/appointments/:id", async (req, res) => {
   if (!/^[A-Za-z0-9-]{1,64}$/.test(req.params.id)) {
     return res.status(400).json({ error: "Invalid appointment id" });
+  }
+  // Ownership check: cancelling a real booking requires the booking
+  // email (?email=), so knowing/guessing an id is not enough.
+  const ownerEmail = String(req.query.email || "").trim().toLowerCase();
+  if (await connectPg()) {
+    if (!EMAIL_RE.test(ownerEmail)) {
+      return res.status(400).json({ error: "Valid query ?email= (booking email) is required to cancel" });
+    }
+    try {
+      const { rowCount } = await pgPool.query(
+        `DELETE FROM healthmate_appointments
+          WHERE id = $1 AND lower(email) = $2`,
+        [req.params.id, ownerEmail]
+      );
+      if (!rowCount) return res.status(404).json({ error: "Appointment not found" });
+      return res.json({ message: "Appointment cancelled", demoMode: false });
+    } catch (err) {
+      return res.status(400).json({ error: "Invalid appointment id" });
+    }
   }
   if (await connectMongo()) {
     try {

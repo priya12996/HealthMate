@@ -92,7 +92,7 @@ Vercel domain under Firebase Console → Authentication → Authorized domains).
 
 1. **Vercel:** Import this repo (root directory = repo root). Build command `npm run build`, output `build` — already in `vercel.json`, together with the `/api/*` function rewrite and SPA fallback. No env vars needed for demo mode.
 2. **Firebase:** add the Vercel domain to Authorized domains, or login will fail in production.
-3. **Persistence (optional):** create a free MongoDB Atlas cluster, allow network access, and set `MONGODB_URI` in Vercel → Settings → Environment Variables. Redeploy; the demo banner disappears and appointments persist.
+3. **Persistence:** in Neon (free) create a separate database named `healthmate`, copy its pooled connection string, and set it as `DATABASE_URL` in Vercel → Settings → Environment Variables (Production). Redeploy; the table and unique duplicate-guard index are created automatically, the demo banner disappears, and appointments persist across restarts. (`MONGODB_URI` Atlas also still works as an alternative.) Cancelling a real booking requires the booking email: `DELETE /api/appointments/:id?email=`.
 4. **Backend on Render instead (optional):** `render.yaml` is included (root `server/`, health check `/api/health`). Then set `REACT_APP_USE_EXTERNAL_API=true` **and** `REACT_APP_API_URL` (Render URL) in Vercel and redeploy the frontend.
 
 ## Environment variables
