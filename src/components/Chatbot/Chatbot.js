@@ -70,7 +70,7 @@ function Chatbot() {
       console.log("🔥 RAW OCR TEXT:", text);
 
       if (!text || text.trim() === "") {
-        alert("⚠️ Text detect nahi ho paya 😅 (clear image try karo)");
+        alert("⚠️ Could not read text from the image. Please try a clearer photo.");
         setLoading(false);
         return;
       }
@@ -99,7 +99,7 @@ function Chatbot() {
     } catch (err) {
       console.error("❌ OCR ERROR:", err);
 
-      const reply = "❌ Medicine detect nahi ho paayi 😢";
+      const reply = "❌ Could not identify the medicine. Please try a clearer photo.";
       setChat((prev) => [...prev, { from: "bot", text: reply }]);
       speak(reply);
     }

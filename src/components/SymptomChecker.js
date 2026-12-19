@@ -202,43 +202,43 @@ function SymptomChecker() {
   const medicineData = {
     "Flu": {
       medicines: ["Paracetamol", "Ibuprofen"],
-      advice: "Rest lo, fluids piyo"
+      advice: "Rest and drink plenty of fluids"
     },
     "Common Cold": {
       medicines: ["Cetirizine", "Paracetamol"],
-      advice: "Warm fluids lo"
+      advice: "Drink warm fluids"
     },
     "Migraine": {
       medicines: ["Ibuprofen"],
-      advice: "Dark room me rest karo"
+      advice: "Rest in a dark, quiet room"
     },
     "Dengue": {
       medicines: ["Paracetamol ONLY"],
-      advice: "Hydration maintain karo"
+      advice: "Stay well hydrated"
     },
     "Food Poisoning": {
       medicines: ["ORS"],
-      advice: "Light diet lo"
+      advice: "Eat a light diet and sip ORS"
     },
     "Typhoid": {
       medicines: ["Doctor prescribed antibiotics"],
-      advice: "Doctor consult karo"
+      advice: "Please consult a doctor"
     },
     "Pneumonia": {
       medicines: ["Antibiotics"],
-      advice: "Immediate doctor consult"
+      advice: "See a doctor immediately"
     },
     "COVID-19": {
       medicines: ["Paracetamol", "Vitamin C"],
-      advice: "Isolation + rest"
+      advice: "Isolate and rest; monitor oxygen if possible"
     },
     "Gastroenteritis": {
       medicines: ["ORS"],
-      advice: "Hydration maintain karo"
+      advice: "Stay well hydrated"
     },
     "Allergy": {
       medicines: ["Antihistamines"],
-      advice: "Allergen avoid karo"
+      advice: "Avoid the allergen"
     }
   };
 

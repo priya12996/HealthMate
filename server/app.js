@@ -845,32 +845,35 @@ app.get("/api/symptoms", (req, res) => {
 
 // ---------------------------------------------------------------- chatbot
 const CHAT_RULES = [
+  // Emergency red flags first: never answer these with general tips.
+  [/chest pain|seene me dard|सीने में दर्द|breathing (difficulty|problem)|saans (lene me|nahi)|सांस|unconscious|behosh|बेहोश|severe bleeding|khoon beh|heart attack|stroke|suicid|khudkushi/,
+   "🚨 This sounds like it could be an emergency. Please call your local emergency number (112 in India) or go to the nearest hospital emergency department right now. Do not wait for a chatbot reply."],
   [/^(hi|hello|hey|namaste|नमस्ते)\b/, "👋 Hello! I am your Health Assistant. Ask me about diet, hospitals, appointments or symptoms."],
-  [/appointment|book|अपॉइंटमेंट/, "📅 Appointment ke liye upar 'Appointment' page kholo — city, hospital aur department choose karke book kar sakte ho."],
-  [/hospital|अस्पताल/, "🏥 Nearby hospitals ke liye 'Hospitals' page par location allow karo, hum OpenStreetMap se real hospitals dikhayenge."],
-  [/diet|food|khana|खाना|diet plan/, "🍽️ Balanced diet: plate ka aadha sabzi/salad, protein (dal/paneer/egg), kam tel-cheeni. Services page par Diet Planner bhi hai!"],
-  [/fever|bukhar|बुखार/, "🤒 Fever me rest + khoob pani piyo. 2-3 din se zyada rahe ya 102°F+ ho to doctor ko dikhao."],
-  [/water|pani|पानी|hydration/, "💧 Roz ~2-3 litre pani piyo. Home page par Water Intake Tracker se track kar sakte ho."],
-  [/bmi|weight|vajan|वज़न/, "⚖️ Home page par BMI Calculator hai — height/weight daalo, BMI aur category mil jayegi."],
-  [/symptom|bimari|बीमारी|disease/, "🩺 Services page par Symptom Checker try karo — symptoms select karo, top-3 possible conditions milengi (demo model, diagnosis nahi)."],
-  [/medicine|dawai|दवाई|tablet/, "💊 Medicine ki photo Chatbot me upload karo (OCR se naam padhkar info denge). Bina doctor ke koi dawai mat lo."],
-  [/health|healthy|sehat|सेहत/, "💪 Healthy rehne ke liye diet + exercise + 7-8 ghante sleep zaruri hai!"],
-  [/thank|shukriya|धन्यवाद/, "🙏 Welcome! Sehat ka dhyan rakho."],
+  [/appointment|book|अपॉइंटमेंट/, "📅 To book an appointment, open the 'Appointment' page above, choose a city, hospital and department, and confirm with the email OTP."],
+  [/hospital|अस्पताल/, "🏥 For nearby hospitals, allow location on the 'Hospitals' page — we show real hospitals from OpenStreetMap, sorted by distance."],
+  [/diet|food|khana|खाना|diet plan/, "🍽️ Balanced diet: half your plate vegetables/salad, a protein source (dal, paneer, egg), and less oil and sugar. The Diet Planner on the Services page can help too."],
+  [/fever|bukhar|बुखार/, "🤒 For fever: rest and drink plenty of fluids. If it lasts more than 2–3 days or goes above 102°F, please see a doctor."],
+  [/water|pani|पानी|hydration/, "💧 Drink about 2–3 litres of water a day. You can track it with the Water Intake Tracker on the home page."],
+  [/bmi|weight|vajan|वज़न/, "⚖️ The BMI Calculator is on the home page — enter your height and weight to get your BMI and category."],
+  [/symptom|bimari|बीमारी|disease/, "🩺 Try the Symptom Checker on the Services page — select your symptoms to see the top-3 possible conditions (educational demo model, not a diagnosis)."],
+  [/medicine|dawai|दवाई|tablet/, "💊 Upload a photo of the medicine in this chatbot and OCR will read the name for general information. Never take medicine without a doctor's advice."],
+  [/health|healthy|sehat|सेहत/, "💪 Staying healthy needs a balanced diet, regular exercise and 7–8 hours of sleep."],
+  [/thank|shukriya|धन्यवाद/, "🙏 You're welcome! Take care of your health."],
 ];
 function handleChat(req, res) {
   if (!isPlainObject(req.body) || typeof req.body.message !== "string") {
-    return res.status(400).json({ error: "Field \"message\" (string) is required", reply: "⚠️ Kuch likho bhi 😅" });
+    return res.status(400).json({ error: "Field \"message\" (string) is required", reply: "⚠️ Please type a message first." });
   }
   if (req.body.message.length > 1000) {
     return res.status(400).json({ error: "Message too long (max 1000 chars)" });
   }
   const msg = req.body.message.toLowerCase().trim();
-  if (!msg) return res.status(400).json({ error: "Message is empty", reply: "⚠️ Kuch likho bhi 😅" });
+  if (!msg) return res.status(400).json({ error: "Message is empty", reply: "⚠️ Please type a message first." });
   for (const [pattern, reply] of CHAT_RULES) {
     if (pattern.test(msg)) return res.json({ reply });
   }
   return res.json({
-    reply: "⚠️ Thoda clear pucho 😅 — diet, hospital, appointment, fever, BMI ya medicine ke baare me puch sakte ho.",
+    reply: "⚠️ I did not understand that. You can ask me about diet, hospitals, appointments, fever, BMI or medicines.",
   });
 }
 app.post(["/chat", "/api/chat"], rateLimit(60), handleChat);
@@ -893,20 +896,20 @@ const MEDICINES = {
   iron: ["iron", "ferrous"],
 };
 const MEDICINE_INFO = {
-  paracetamol: "💊 Paracetamol\n👉 Use: Fever & pain relief\n👉 Dose: 500–650 mg, din me 3–4 baar (6–8 ghante gap)\n👉 Max: 4000 mg/day se zyada nahi\n⚠️ Warning: Liver problem wale doctor se pucho",
-  dolo650: "💊 Dolo 650\n👉 Use: High fever\n👉 Dose: 650 mg, din me 2–3 baar\n⚠️ Doctor advice lena better hai",
-  crocin: "💊 Crocin\n👉 Use: Mild fever\n👉 Dose: 500 mg, din me 2–3 baar",
-  ibuprofen: "💊 Ibuprofen\n👉 Use: Pain, swelling\n👉 Dose: 200–400 mg, din me 2–3 baar\n⚠️ Empty stomach mat lo",
-  cetirizine: "💊 Cetirizine\n👉 Use: Allergy, cold\n👉 Dose: 1 tablet daily (raat me lena best)\n⚠️ Neend aa sakti hai",
-  azithromycin: "💊 Azithromycin\n👉 Use: Infection (antibiotic)\n👉 Dose: Usually 1 daily for 3–5 days\n⚠️ Doctor ke bina mat lo",
-  pantoprazole: "💊 Pantoprazole\n👉 Use: Acidity\n👉 Dose: 1 tablet daily (empty stomach morning)",
-  metformin: "💊 Metformin\n👉 Use: Diabetes control\n👉 Dose: 1–2 baar daily (after meal)\n⚠️ Doctor prescription zaruri",
-  insulin: "💊 Insulin\n👉 Use: Blood sugar control\n👉 Dose: Doctor decide karta hai\n⚠️ Self use dangerous ho sakta hai",
-  ors: "💊 ORS\n👉 Use: Dehydration\n👉 Dose: Pani me mix karke sip-sip karke piyo",
-  multivitamin: "💊 Multivitamin\n👉 Use: Nutrition boost\n👉 Dose: 1 tablet daily",
-  calcium: "💊 Calcium\n👉 Use: Bones strong\n👉 Dose: 1 tablet daily (after meal)",
-  vitamind: "💊 Vitamin D\n👉 Use: Deficiency\n👉 Dose: Weekly ya monthly (doctor ke according)",
-  iron: "💊 Iron\n👉 Use: Khoon badhane ke liye\n👉 Dose: 1 tablet daily\n⚠️ Empty stomach best (doctor advice preferred)",
+  paracetamol: "💊 Paracetamol\n👉 Use: Fever and pain relief\n👉 Typical dose: 500–650 mg, 3–4 times a day (6–8 hour gap)\n👉 Max: Do not exceed 4000 mg/day\n⚠️ Warning: Ask a doctor first if you have liver problems",
+  dolo650: "💊 Dolo 650\n👉 Use: High fever\n👉 Typical dose: 650 mg, 2–3 times a day\n⚠️ A doctor's advice is recommended",
+  crocin: "💊 Crocin\n👉 Use: Mild fever\n👉 Typical dose: 500 mg, 2–3 times a day",
+  ibuprofen: "💊 Ibuprofen\n👉 Use: Pain and swelling\n👉 Typical dose: 200–400 mg, 2–3 times a day\n⚠️ Do not take on an empty stomach",
+  cetirizine: "💊 Cetirizine\n👉 Use: Allergy and cold\n👉 Typical dose: 1 tablet daily (best taken at night)\n⚠️ May cause drowsiness",
+  azithromycin: "💊 Azithromycin\n👉 Use: Bacterial infection (antibiotic)\n👉 Typical dose: Usually 1 daily for 3–5 days\n⚠️ Do not take without a doctor's prescription",
+  pantoprazole: "💊 Pantoprazole\n👉 Use: Acidity\n👉 Typical dose: 1 tablet daily (morning, on an empty stomach)",
+  metformin: "💊 Metformin\n👉 Use: Diabetes control\n👉 Typical dose: 1–2 times daily (after meals)\n⚠️ Doctor's prescription required",
+  insulin: "💊 Insulin\n👉 Use: Blood sugar control\n👉 Dose: Decided by your doctor only\n⚠️ Self-medication can be dangerous",
+  ors: "💊 ORS\n👉 Use: Dehydration\n👉 How: Mix in water and sip slowly",
+  multivitamin: "💊 Multivitamin\n👉 Use: Nutrition support\n👉 Typical dose: 1 tablet daily",
+  calcium: "💊 Calcium\n👉 Use: Bone strength\n👉 Typical dose: 1 tablet daily (after a meal)",
+  vitamind: "💊 Vitamin D\n👉 Use: Vitamin D deficiency\n👉 Typical dose: Weekly or monthly (as advised by a doctor)",
+  iron: "💊 Iron\n👉 Use: Iron deficiency / anaemia\n👉 Typical dose: 1 tablet daily\n⚠️ Best on an empty stomach (doctor's advice preferred)",
 };
 function handleMedicineInfo(req, res) {
   if (!isPlainObject(req.body) || typeof req.body.text !== "string") {
@@ -921,7 +924,7 @@ function handleMedicineInfo(req, res) {
     .replace(/\s+/g, " ")
     .trim();
   if (!text) {
-    return res.json({ reply: "⚠️ Image se text read nahi ho paya 😅 (clear image try karo)" });
+    return res.json({ reply: "⚠️ Could not read any text from the image. Please try a clearer photo." });
   }
   // Longest keyword match wins, so "dolo 650" beats "dolo"/"para" substrings.
   let best = null;
@@ -936,7 +939,7 @@ function handleMedicineInfo(req, res) {
   }
   if (!best) {
     return res.json({
-      reply: "⚠️ Medicine detect nahi ho paayi 😅 (clear image try karo)",
+      reply: "⚠️ Could not identify the medicine. Please try a clearer photo of the strip/box.",
       detected: null,
       disclaimer: DISCLAIMER,
     });

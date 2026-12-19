@@ -1258,12 +1258,12 @@ const Appointment = () => {
       });
       const resData = await response.json().catch(() => ({}));
       if (!response.ok) {
-        throw new Error(resData.error || "OTP bhejne me dikkat aayi");
+        throw new Error(resData.error || "Could not send the OTP. Please try again.");
       }
       setOtpSent(true);
-      swal("OTP tumhare email par bhej diya 📧 10 minute valid hai.");
+      swal("OTP sent to your email 📧 It is valid for 10 minutes.");
     } catch (error) {
-      swal(error.message || "OTP bhejne me dikkat aayi ❌");
+      swal(error.message || "Could not send the OTP ❌");
     } finally {
       setSendingOtp(false);
     }
@@ -1519,8 +1519,9 @@ const Appointment = () => {
             {otpConfigured === true && (
               <>
                 <Typography sx={{ mt: 2 }}>
-                  📧 Booking confirm karne ke liye email OTP verification
-                  zaroori hai. OTP tumhare email par jayega (10 minute valid).
+                  📧 Email OTP verification is required to confirm this
+                  booking. The OTP will be sent to your email (valid for
+                  10 minutes).
                 </Typography>
                 <Button
                   onClick={handleSendOtp}
@@ -1529,10 +1530,10 @@ const Appointment = () => {
                   sx={{ mt: 1 }}
                 >
                   {sendingOtp
-                    ? "OTP bhej rahe hain..."
+                    ? "Sending OTP..."
                     : otpSent
-                    ? "OTP dobara bhejo (Resend)"
-                    : "Email par OTP bhejo"}
+                    ? "Resend OTP"
+                    : "Send OTP to my email"}
                 </Button>
                 <TextField
                   label="6-digit OTP"
@@ -1548,9 +1549,9 @@ const Appointment = () => {
             )}
             {otpConfigured === false && (
               <Typography sx={{ mt: 2, color: "text.secondary" }}>
-                ⚠️ Email verification abhi server par configure nahi hai
-                (BREVO_API_KEY set nahi hai), isliye booking bina email
-                verification ke save hogi.
+                ⚠️ Email verification is not configured on the server
+                right now, so this booking will be saved without email
+                verification.
               </Typography>
             )}
 

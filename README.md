@@ -2,8 +2,8 @@
 
 A health-care web app for finding doctors/hospitals, booking appointments,
 checking symptoms, planning diet, and tracking everyday health (BMI, water,
-period, mood, quiz, challenges) — with a Hinglish health chatbot and
-medicine-photo OCR.
+period, mood, quiz, challenges) — with an English health chatbot (it also
+understands Hindi/Hinglish keywords) and medicine-photo OCR.
 
 > ⚠️ **Disclaimer:** HealthMate is an educational/student project. The
 > symptom checker is a small demo model and the medicine/chatbot replies are
@@ -18,7 +18,7 @@ medicine-photo OCR.
 - **Appointment booking** — city search (OpenStreetMap Nominatim), real nearby hospitals for that city, booking saved via the backend API; "my bookings" lookup + cancel by email.
 - **Nearby hospitals** — geolocation → real hospitals from OpenStreetMap (Nominatim first, Overpass mirrors as fallback; 1-hour in-memory cache per ~1km grid, stale-cache before labelled demo fallback), sorted by distance with `distance_km`, Maps/booking links.
 - **Symptom checker** — pick from 8 symptoms, get top-3 possible conditions with confidence + general advice (demo ML model, see below).
-- **Health chatbot (Hinglish)** — rule-based replies for diet, fever, hospitals, appointments, BMI, water… plus **medicine scan**: upload a medicine photo, OCR (tesseract.js, in-browser) reads the name, backend returns general info.
+- **Health chatbot (English replies)** — rule-based replies for diet, fever, hospitals, appointments, BMI, water… Hindi/Hinglish keywords (e.g. *bukhar*, *dawai*, बुखार) are understood and answered in English; emergency red flags (chest pain, breathing difficulty, unconsciousness…) get an urgent call-112 reply instead of general tips. Plus **medicine scan**: upload a medicine photo, OCR (tesseract.js, in-browser) reads the name, backend returns general info in English.
 - **Trackers & extras** — BMI calculator, water tracker, period tracker, mood selector, diet plan/suggestions, health quiz, gamification/leaderboard.
 - **English / हिंदी toggle** — nav labels + demo banner switch language (persisted in `localStorage`).
 - **Demo mode** — with no database configured the whole app still works: appointments are kept in memory, seeded with clearly-labelled demo data, and a banner says so. No fake persistence is claimed.
@@ -52,7 +52,7 @@ The same `server/app.js` runs in both places:
 | `GET /api/hospitals?lat=…&lng=…&radius=…` | Real nearby hospitals (OSM Nominatim → Overpass mirrors, 1h cache, distance-sorted, labelled demo fallback if OSM is down) |
 | `POST /api/predict` (legacy `POST /predict`) | `{fever:1,cough:1,…}` → top-3 `{disease, confidence}` + disclaimer |
 | `GET /api/symptoms` | Model info: symptoms, conditions, dataset size |
-| `POST /api/chat` (legacy `POST /chat`) | Hinglish rule-based chatbot reply |
+| `POST /api/chat` (legacy `POST /chat`) | English rule-based chatbot reply (Hindi/Hinglish keywords understood; emergency red flags first) |
 | `POST /api/medicine-info` (legacy `POST /medicine-info`) | OCR text → detected medicine + general info |
 
 ### Symptom model, honestly
