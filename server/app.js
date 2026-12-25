@@ -5,8 +5,9 @@
  * Consolidates the three former backends into a single Express app:
  *   1. server/server.js  (Express + Mongoose: appointments, hospitals,
  *      chat, medicine-info)                        -> kept, cleaned up
- *   2. server/app.py     (Flask ML: POST /predict) -> ported to JS
- *      (see symptomModel.js, Bernoulli Naive Bayes on the same dataset)
+ *   2. server/app.py     (Flask ML: POST /predict) -> replaced by a neural
+ *      network in JS (see symptomModel.js: MLP 28->64->32->20 trained on the
+ *      public Disease Symptom Prediction dataset; server/ml/ has training)
  *   3. functions/ + myfunction/ (dead Firebase experiments) -> retired,
  *      replaced with pointer stubs
  *
@@ -25,7 +26,7 @@
 const crypto = require("crypto");
 const express = require("express");
 const cors = require("cors");
-const { SYMPTOMS, predictSymptoms, MODEL_INFO } = require("./symptomModel");
+const { SYMPTOMS, ACCEPTED_KEYS, predictSymptoms, MODEL_INFO } = require("./symptomModel");
 
 const DISCLAIMER =
   "Educational demo only — not medical advice or diagnosis. Please consult a qualified doctor.";
@@ -813,7 +814,7 @@ function handlePredict(req, res) {
     return res.status(400).json({ error: "JSON body with symptom flags is required" });
   }
   const body = req.body;
-  const unknown = Object.keys(body).filter((k) => !SYMPTOMS.includes(k));
+  const unknown = Object.keys(body).filter((k) => !ACCEPTED_KEYS.includes(k));
   if (unknown.length) {
     return res.status(400).json({
       error: `Unknown symptom(s): ${unknown.slice(0, 5).join(", ")}`,
@@ -826,7 +827,7 @@ function handlePredict(req, res) {
       return res.status(400).json({ error: `Symptom "${key}" must be 0 or 1` });
     }
   }
-  const selected = SYMPTOMS.filter((sym) => Number(body[sym]));
+  const selected = ACCEPTED_KEYS.filter((sym) => Number(body[sym]));
   if (selected.length === 0) {
     return res.status(400).json({ error: "Select at least one symptom" });
   }
@@ -834,6 +835,8 @@ function handlePredict(req, res) {
     predictions: predictSymptoms(body),
     model: MODEL_INFO.model,
     datasetRows: MODEL_INFO.datasetRows,
+    // Backward-compatible addition: full model/dataset/accuracy info.
+    modelInfo: MODEL_INFO,
     disclaimer: DISCLAIMER,
   });
 }
@@ -855,7 +858,7 @@ const CHAT_RULES = [
   [/fever|bukhar|बुखार/, "🤒 For fever: rest and drink plenty of fluids. If it lasts more than 2–3 days or goes above 102°F, please see a doctor."],
   [/water|pani|पानी|hydration/, "💧 Drink about 2–3 litres of water a day. You can track it with the Water Intake Tracker on the home page."],
   [/bmi|weight|vajan|वज़न/, "⚖️ The BMI Calculator is on the home page — enter your height and weight to get your BMI and category."],
-  [/symptom|bimari|बीमारी|disease/, "🩺 Try the Symptom Checker on the Services page — select your symptoms to see the top-3 possible conditions (educational demo model, not a diagnosis)."],
+  [/symptom|bimari|बीमारी|disease/, "🩺 Try the Symptom Checker on the Services page — select your symptoms to see the top-3 possible conditions from our neural-network screening model (educational estimate, not a diagnosis)."],
   [/medicine|dawai|दवाई|tablet/, "💊 Upload a photo of the medicine in this chatbot and OCR will read the name for general information. Never take medicine without a doctor's advice."],
   [/health|healthy|sehat|सेहत/, "💪 Staying healthy needs a balanced diet, regular exercise and 7–8 hours of sleep."],
   [/thank|shukriya|धन्यवाद/, "🙏 You're welcome! Take care of your health."],

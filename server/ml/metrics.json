@@ -1,0 +1,178 @@
+{
+  "dataset": {
+    "source_rows": 4920,
+    "source_symptom_columns": 132,
+    "source_conditions": 41,
+    "source_unique_patterns": 304,
+    "subset_rows": 2400,
+    "unique_pairs": 106,
+    "unique_patterns": 106,
+    "conflicting_patterns": 0,
+    "patterns_per_condition": {
+      "Allergy": 3,
+      "Bronchial Asthma": 5,
+      "Chicken pox": 8,
+      "Common Cold": 7,
+      "Dengue": 8,
+      "Diabetes": 3,
+      "Fungal infection": 3,
+      "GERD": 5,
+      "Gastroenteritis": 3,
+      "Hypertension": 4,
+      "Hyperthyroidism": 5,
+      "Hypothyroidism": 4,
+      "Jaundice": 8,
+      "Malaria": 8,
+      "Migraine": 3,
+      "Peptic ulcer diseae": 4,
+      "Pneumonia": 7,
+      "Tuberculosis": 9,
+      "Typhoid": 6,
+      "Urinary tract infection": 3
+    }
+  },
+  "dataset_source_url": "https://raw.githubusercontent.com/itachi9604/healthcare-chatbot/master/Data/Training.csv",
+  "symptoms": [
+    "high_fever",
+    "mild_fever",
+    "cough",
+    "headache",
+    "fatigue",
+    "nausea",
+    "vomiting",
+    "diarrhoea",
+    "muscle_pain",
+    "joint_pain",
+    "chills",
+    "sweating",
+    "breathlessness",
+    "chest_pain",
+    "abdominal_pain",
+    "acidity",
+    "loss_of_appetite",
+    "weight_loss",
+    "weight_gain",
+    "skin_rash",
+    "itching",
+    "runny_nose",
+    "continuous_sneezing",
+    "dizziness",
+    "burning_micturition",
+    "continuous_feel_of_urine",
+    "polyuria",
+    "yellowish_skin"
+  ],
+  "legacy_aliases": {
+    "fever": "high_fever",
+    "diarrhea": "diarrhoea",
+    "body_pain": "muscle_pain"
+  },
+  "conditions": [
+    "Allergy",
+    "Bronchial Asthma",
+    "Chicken pox",
+    "Common Cold",
+    "Dengue",
+    "Diabetes",
+    "Fungal infection",
+    "GERD",
+    "Gastroenteritis",
+    "Hypertension",
+    "Hyperthyroidism",
+    "Hypothyroidism",
+    "Jaundice",
+    "Malaria",
+    "Migraine",
+    "Peptic ulcer disease",
+    "Pneumonia",
+    "Tuberculosis",
+    "Typhoid",
+    "Urinary tract infection"
+  ],
+  "excluded_conditions_reason": "Emergencies / lab-test conditions / defining signs outside the 28-symptom checkbox set (Heart attack, Paralysis, AIDS, Hepatitis B/C/D/E, Arthritis, etc.)",
+  "split": {
+    "seed": 42,
+    "method": "grouped by unique pattern, stratified by condition, 60/20/20",
+    "train": 56,
+    "validation": 25,
+    "test": 25
+  },
+  "mlp_hyperparameters": {
+    "hidden": [
+      64,
+      32
+    ],
+    "dropout": [
+      0.3,
+      0.2
+    ],
+    "lr": 0.005,
+    "weight_decay": 0.0001,
+    "batch_size": 32,
+    "label_smoothing": 0.05,
+    "symptom_keep_prob": 0.85,
+    "max_epochs": 400,
+    "patience": 40,
+    "optimizer": "Adam(beta1=0.9,beta2=0.999,eps=1e-8)"
+  },
+  "mlp_best_epoch": 129,
+  "mlp_best_validation_loss": 0.2656,
+  "results": {
+    "bernoulli_naive_bayes": {
+      "validation": {
+        "top1": 0.76,
+        "top3": 0.76,
+        "n": 25
+      },
+      "test": {
+        "top1": 0.76,
+        "top3": 0.8,
+        "n": 25
+      },
+      "validation_partial_input": {
+        "keep_prob": 0.5,
+        "trials": 20,
+        "top1": 0.474,
+        "top3": 0.63
+      }
+    },
+    "mlp": {
+      "validation": {
+        "top1": 0.92,
+        "top3": 0.96,
+        "n": 25
+      },
+      "test": {
+        "top1": 0.96,
+        "top3": 1.0,
+        "n": 25
+      },
+      "validation_partial_input": {
+        "keep_prob": 0.5,
+        "trials": 20,
+        "top1": 0.73,
+        "top3": 0.908
+      }
+    },
+    "ensemble_nb_mlp_50_50": {
+      "validation": {
+        "top1": 0.88,
+        "top3": 0.96,
+        "n": 25
+      },
+      "test": {
+        "top1": 0.92,
+        "top3": 1.0,
+        "n": 25
+      },
+      "validation_partial_input": {
+        "keep_prob": 0.5,
+        "trials": 20,
+        "top1": 0.664,
+        "top3": 0.876
+      }
+    }
+  },
+  "shipped_model": "mlp",
+  "shipped_refit": "refit on all unique patterns (106) for 129 epochs (MLP) after evaluation"
+}

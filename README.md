@@ -17,7 +17,7 @@ understands Hindi/Hinglish keywords) and medicine-photo OCR.
 - **Doctors & services** — browse doctors/services (sample JSON data), protected routes via Firebase Auth (email + Google).
 - **Appointment booking** — city search (OpenStreetMap Nominatim), real nearby hospitals for that city, booking saved via the backend API; "my bookings" lookup + cancel by email.
 - **Nearby hospitals** — geolocation → real hospitals from OpenStreetMap (Nominatim first, Overpass mirrors as fallback; 1-hour in-memory cache per ~1km grid, stale-cache before labelled demo fallback), sorted by distance with `distance_km`, Maps/booking links.
-- **Symptom checker** — pick from 8 symptoms, get top-3 possible conditions with confidence + general advice (demo ML model, see below).
+- **Symptom checker** — pick from 28 grouped symptoms, get top-3 possible conditions with model confidence + general advice from a neural-network screening model (see ML/DL section below; screening estimate, not a diagnosis).
 - **Health chatbot (English replies)** — rule-based replies for diet, fever, hospitals, appointments, BMI, water… Hindi/Hinglish keywords (e.g. *bukhar*, *dawai*, बुखार) are understood and answered in English; emergency red flags (chest pain, breathing difficulty, unconsciousness…) get an urgent call-112 reply instead of general tips. Plus **medicine scan**: upload a medicine photo, OCR (tesseract.js, in-browser) reads the name, backend returns general info in English.
 - **Trackers & extras** — BMI calculator, water tracker, period tracker, mood selector, diet plan/suggestions, health quiz, gamification/leaderboard.
 - **English / हिंदी toggle** — nav labels + demo banner switch language (persisted in `localStorage`).
@@ -32,7 +32,7 @@ port 5000 (impossible). They are now consolidated into **one Express app**:
 | Former piece | Now |
 |---|---|
 | `server/server.js` — Express + Mongoose (appointments, hospitals, chat, medicine-info) | Cleaned up into `server/app.js` (the one backend) + `server/server.js` (local/Render entry) |
-| `server/app.py` — Flask ML (`POST /predict`, RandomForest + LogisticRegression on `server/dataset.csv`) | Ported to JS: Bernoulli Naive Bayes in `server/symptomModel.js`, trained on the same 30-row dataset, same request/response contract. `app.py` is now a retirement stub. |
+| `server/app.py` — Flask ML (`POST /predict`, RandomForest + LogisticRegression on a 30-row `server/dataset.csv`) | Replaced by a neural network in JS: MLP in `server/symptomModel.js` + `server/symptomModelWeights.json`, trained offline by `server/ml/train_symptom_model.py` on the public Disease Symptom Prediction dataset, same request/response contract (legacy symptom keys still accepted). `app.py` is a retirement stub. |
 | `functions/` + `myfunction/` — dead Firebase experiments | Retired (pointer stubs). Hospitals come from OpenStreetMap Overpass, no API key needed. |
 
 The same `server/app.js` runs in both places:
@@ -50,18 +50,66 @@ The same `server/app.js` runs in both places:
 | `GET /api/appointments?email=…` | My bookings for an email |
 | `DELETE /api/appointments/:id` | Cancel a booking |
 | `GET /api/hospitals?lat=…&lng=…&radius=…` | Real nearby hospitals (OSM Nominatim → Overpass mirrors, 1h cache, distance-sorted, labelled demo fallback if OSM is down) |
-| `POST /api/predict` (legacy `POST /predict`) | `{fever:1,cough:1,…}` → top-3 `{disease, confidence}` + disclaimer |
+| `POST /api/predict` (legacy `POST /predict`) | `{high_fever:1,cough:1,…}` (28 symptoms; legacy `fever`/`diarrhea`/`body_pain` aliases accepted) → top-3 `{disease, confidence}` + `modelInfo` + disclaimer |
 | `GET /api/symptoms` | Model info: symptoms, conditions, dataset size |
 | `POST /api/chat` (legacy `POST /chat`) | English rule-based chatbot reply (Hindi/Hinglish keywords understood; emergency red flags first) |
 | `POST /api/medicine-info` (legacy `POST /medicine-info`) | OCR text → detected medicine + general info |
 
-### Symptom model, honestly
+### Symptom model (ML/DL), honestly
 
-`server/dataset.csv` has **30 rows, 8 binary symptoms, 10 conditions**. A
-RandomForest on 30 rows is not meaningfully "smarter" than Naive Bayes, so
-the JS port (Bernoulli Naive Bayes, Laplace smoothing) is a faithful,
-deployable replacement — but it is still a **toy demo model**, not a
-diagnostic tool. Growing the dataset is the real improvement path.
+The symptom checker is a genuine **neural network (MLP)** — no longer the old
+30-row Naive Bayes demo:
+
+- **Architecture:** 28 symptom inputs → 64 units (ReLU, dropout 0.3) →
+  32 units (ReLU, dropout 0.2) → 20-condition softmax. Trained offline in
+  pure NumPy (`server/ml/train_symptom_model.py`: Adam lr 0.005, weight decay
+  1e-4, batch 32, label smoothing 0.05, mild symptom-dropout augmentation
+  keep-p 0.85 because users tick a subset of symptoms, early stopping on
+  validation loss). Weights ship as plain JSON
+  (`server/symptomModelWeights.json`); `server/symptomModel.js` runs the
+  forward pass in plain JS — no Python/ML runtime in production.
+- **Dataset:** public Disease Symptom Prediction dataset (Kaggle
+  `itachi9604/disease-symptom-description-dataset`, `Training.csv`:
+  **4,920 rows, 132 binary symptoms, 41 conditions**), fetched from the
+  GitHub mirror `itachi9604/healthcare-chatbot` (`Data/Training.csv`). The
+  CSV is not committed (licence unclear); the training script downloads it.
+- **Honest limitation:** that dataset is synthetic/template-like with heavy
+  duplication — 4,920 rows contain only **304 unique symptom patterns**.
+  Training on raw rows would leak duplicates across train/test and inflate
+  accuracy, so we deduplicate first. For a checkbox UI we use **28
+  user-friendly symptoms** (old 8 mapped: `fever→high_fever`,
+  `diarrhea→diarrhoea`, `body_pain→muscle_pain`) and **20 common,
+  symptom-presenting conditions** (emergencies/lab-test conditions such as
+  Heart attack, Paralysis, AIDS, Hepatitis B–E are deliberately excluded —
+  a checkbox tool must not pretend to screen those). Subset: 2,400 rows →
+  **106 unique patterns**, split 60/20/20 grouped by pattern, stratified by
+  condition, seed 42 (train 56 / validation 25 / test 25 patterns).
+- **Held-out results** (test = 25 unseen unique patterns; full table in
+  `server/ml/metrics.json`):
+
+  | Model | Val top-1 | Val top-3 | Test top-1 | Test top-3 |
+  |---|---|---|---|---|
+  | Bernoulli Naive Bayes (previous algorithm, retrained) | 76% | 76% | 76% | 80% |
+  | **MLP neural network (shipped)** | **92%** | **96%** | **96%** | **100%** |
+  | 50/50 NB + MLP ensemble | 88% | 96% | 92% | 100% |
+
+  The MLP won on validation, so it ships alone (NB parameters are still
+  exported/computed for comparison). After evaluation the shipped weights
+  were refit on all 106 unique patterns. Small held-out n (25) means these
+  percentages are noisy (±1 pattern = 4 points) — treat them as indicative,
+  not clinical performance. With only half of a pattern's symptoms ticked,
+  validation top-1 is 73% (MLP) vs 47% (NB).
+- **Workflow:** user ticks symptoms in `src/components/SymptomChecker.js` →
+  `POST /api/predict {high_fever:1, cough:1, …}` → `server/app.js` validates
+  keys (legacy aliases accepted) → `predictSymptoms()` in
+  `server/symptomModel.js` runs the MLP forward pass → top-3
+  `{disease, confidence}` + `modelInfo` + disclaimer. Chest pain /
+  breathlessness selections show an emergency call-112 banner in the UI, and
+  the chatbot's emergency rule is unchanged.
+- **Safety:** output is a **screening estimate, not a diagnosis**. Confidence
+  means symptom-pattern match, not severity. No prescription medicines are
+  recommended for the new conditions — only generic "consult a doctor"
+  advice (a few common conditions keep curated general advice).
 
 ### Frontend API URLs
 
