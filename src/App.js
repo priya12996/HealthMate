@@ -91,12 +91,11 @@ function App() {
 
                   <div className="feature-wrapper"></div>
                   <div className="feature-container">
-                    <div className="feature-box">
-                      <h2>Symptom Checker</h2>
+                    <div className="feature-box" style={{ flex: "2 1 560px" }}>
                       <SymptomChecker />
                     </div>
 
-                    <div className="feature-box">
+                    <div className="feature-box" style={{ flex: "1 1 320px" }}>
                       <h2>Diet & Nutrition Suggestion</h2>
                       <DietSuggestion />
                       <DietPlan />
@@ -122,7 +121,6 @@ function App() {
           {/* Bottom Feature Section (unchanged) */}
           <div className="feature-container">
             <div className="feature-box">
-              <h2>BMI Calculator</h2>
               <BMICalculator />
             </div>
 

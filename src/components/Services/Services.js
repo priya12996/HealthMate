@@ -21,7 +21,8 @@ import useData from "../../Hooks/useData";
 import LoadingScreen from "../LoadingScreen/LoadingScreen";
 
 const Services = () => {
-  const services = useData();
+  const [serviceList, servicesLoading, servicesError] = useData();
+  const services = [serviceList];
 
   // 🔥 NEW STATE (for opening description)
   const [openIndex, setOpenIndex] = useState(null);
@@ -138,8 +139,20 @@ const Services = () => {
             </Button>
           </HashLink>
         </Container>
-      ) : (
+      ) : servicesLoading ? (
         <LoadingScreen />
+      ) : (
+        <Container maxWidth="xl">
+          <Typography sx={{ mt: 4, mb: 2, fontWeight: 600 }} variant="h6">
+            Our Services
+          </Typography>
+          <Typography sx={{ mb: 4 }} variant="body1">
+            {servicesError
+              ? "Services list could not be loaded right now. Please refresh the page."
+              : "No services are listed right now."}
+          </Typography>
+          <PeriodTracker />
+        </Container>
       )}
     </Box>
   );
